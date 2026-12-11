@@ -5,7 +5,7 @@ import random
 import statistics
 import matplotlib.pyplot as plt
 from reportlab.pdfgen import canvas
-import fitz  # pymupdf
+import fitz
 import pypdf
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '../src')))
@@ -112,7 +112,6 @@ def run_benchmarks(pdf_files):
     return results
 
 def plot_and_print(results, num_files):
-    # Print Markdown Table
     print(f"\n### Benchmark: Extração de {num_files} PDFs\n")
     print("| Ferramenta | Tempo Total (s) | Tempo Médio/PDF (ms) | P95 Latência (ms) |")
     print("|---|---|---|---|")
@@ -129,43 +128,35 @@ def plot_and_print(results, num_files):
         p95_ms = statistics.quantiles(times, n=100)[94] if len(times) > 1 else avg_ms
         print(f"| {name} | {total_s:.2f}s | {avg_ms:.2f} ms | {p95_ms:.2f} ms |")
         
-        # Make name shorter for the chart
         short_name = "PDF Text Extractor\n(Nosso)" if "Nosso" in name else name
         chart_data[short_name] = avg_ms
 
-    # Plot Chart (Professional Design)
     fig, ax = plt.subplots(figsize=(10, 6), dpi=300)
     names = list(chart_data.keys())
     values = list(chart_data.values())
     
-    # Custom color palette (modern tech colors)
     def get_color(n):
-        if 'Nosso' in n or 'Text Extractor' in n: return '#10b981' # Green (Success/Best)
-        if 'Docling' in n: return '#f59e0b' # Amber/Warning (because it's slow/AI)
-        if 'PyMuPDF' in n: return '#3b82f6' # Blue
-        return '#8b93a5' # Gray for the rest (PyPDF, pdfplumber)
+        if 'Nosso' in n or 'Text Extractor' in n: return '#10b981'
+        if 'Docling' in n: return '#f59e0b'
+        if 'PyMuPDF' in n: return '#3b82f6'
+        return '#8b93a5'
         
     colors = [get_color(n) for n in names]
     
-    # Create horizontal bar chart for better readability
     bars = ax.barh(names, values, color=colors, height=0.6, edgecolor='none')
     
-    # Styling
     ax.set_title(f'Tempo de Extração por PDF (Dataset de {num_files} Papers do arXiv)', 
                  fontsize=16, fontweight='bold', pad=25, color='#1f2937', loc='left')
     ax.set_xlabel('Milissegundos (Menor é Melhor)', fontsize=12, fontweight='medium', color='#4b5563', labelpad=15)
     
-    # Clean up spines (remove top and right borders)
     ax.spines['top'].set_visible(False)
     ax.spines['right'].set_visible(False)
     ax.spines['left'].set_visible(False)
     ax.spines['bottom'].set_color('#d1d5db')
     
-    # Adjust ticks
     ax.tick_params(axis='y', length=0, labelsize=12, colors='#374151')
     ax.tick_params(axis='x', colors='#6b7280', labelsize=10)
     
-    # Add values at the end of each bar
     for bar in bars:
         width = bar.get_width()
         ax.text(width + (max(values) * 0.02), 

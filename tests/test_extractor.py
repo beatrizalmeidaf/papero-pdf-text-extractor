@@ -14,8 +14,8 @@ def test_extracts_and_cleans(sample_pdf):
     r = extract_text(sample_pdf)
     assert r.page_count == 5 and len(r.pages) == 5
     assert "Art. 5 da Constituição de 1988" in r.text
-    assert "Linha final do conteudo 35." in r.text  # number inside text kept
-    assert "Relatorio Anual" not in r.text  # repeated header removed
+    assert "Linha final do conteudo 35." in r.text
+    assert "Relatorio Anual" not in r.text
     assert not any(p.text.strip().endswith("\n1") for p in r.pages)
     assert r.pages[0].text.splitlines()[-1] == "Linha final do conteudo 7."
     assert not r.likely_scanned

@@ -1,7 +1,3 @@
-// Browser layout engine — a port of src/papero_extract/layout.py on top of pdf.js.
-// Emits the same JSON as the Python library (schema "pdf-text-api/document@1"),
-// so the viewer and the exporters work the same with either engine.
-// Thresholds share their names with layout.py: keep both files in sync.
 
 import * as pdfjsLib from "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.min.mjs";
 
@@ -15,7 +11,6 @@ export { pdfjsLib };
 
 export const SCHEMA = "pdf-text-api/document@1";
 
-// ---------------------------------------------------------------- tunables (see layout.py)
 const SPAN_GAP_EM = 0.9;
 const JUSTIFIED_GAP_EM = 2.6;
 const WORD_GAP_EM = 0.18;
@@ -24,11 +19,10 @@ const GUTTER_MIN = 5;
 const RULE_MAX = 2.5;
 const EDGE_ZONE = 0.09;
 const TEXT_LIKE_CHARS = 15;
-const PROSE_LINE_CHARS = 40; // a span this long is a line of running text
+const PROSE_LINE_CHARS = 40;
 const SCANNED_CHARS_PER_PAGE = 25;
-const HYPHEN_MARK = String.fromCharCode(2); // PDFium/pdf.js mark for an end-of-line hyphenation
+const HYPHEN_MARK = String.fromCharCode(2);
 
-// ---------------------------------------------------------------- symbols (see symbols.py)
 const LIGATURES = { "ﬀ": "ff", "ﬁ": "fi", "ﬂ": "fl", "ﬃ": "ffi", "ﬄ": "ffl", "ﬅ": "st", "ﬆ": "st" };
 const SYMBOL_FONT = {};
 "abcdefghijklmnopqrstuvwxyzADFGLPQSWXY".split("").forEach((k, i) => {
@@ -51,8 +45,6 @@ const MATH_FONT_HINTS = ["cmmi", "cmsy", "cmex", "msbm", "msam", "math", "stix",
 const SPACES = new Set([0xa0, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008, 0x2009, 0x200a, 0x202f, 0x205f, 0x3000]);
 const INVISIBLE = new Set([0xad, 0x200b, 0x200c, 0x200d, 0xfeff]);
 
-// Word writes some glyphs of Cambria Math with their glyph number as the Unicode value (see
-// symbols.py): "𝑃௜ሺ𝑥ሻ logଶ" is "𝑃ᵢ(𝑥) log₂".
 const WORD_MATH = (() => {
   const m = {};
   for (let k = 0; k < 10; k++) {
@@ -101,19 +93,17 @@ function mapChars(text, from, to) {
 const stripAccentsLower = (t) => t.toLowerCase().normalize("NFKD").replace(/\p{M}/gu, "");
 const signature = (t) => stripAccentsLower(t).split(/\s+/).filter(Boolean).join(" ").replace(/\d+/g, "#");
 
-// ---------------------------------------------------------------- regexes (see layout.py)
-const ENUM = /^(\(?(\d{1,3}(\.\d{1,3})*|[a-zA-Z]|[ivxlcdmIVXLCDM]{1,5})[.)]|\(\d{1,3}\)|\([a-z]\))(?=\s|$)|^\([A-Ea-e]\)(?=[^\s)])/; // (+ "(A)1 e 2": an option, its text glued on)
+const ENUM = /^(\(?(\d{1,3}(\.\d{1,3})*|[a-zA-Z]|[ivxlcdmIVXLCDM]{1,5})[.)]|\(\d{1,3}\)|\([a-z]\))(?=\s|$)|^\([A-Ea-e]\)(?=[^\s)])/;
 const NUMBERED_HEADING = /^(\d{1,2}(\.\d{1,2}){0,4})\.?\s+\S/;
 const CAPTION_WORDS = "(fig(ura|ure)?|tab(ela|le)?|quadro|gr[aá]fico|chart|imagem|image|equa[cç][aã]o|equation|listing|algoritmo|algorithm|esquema|diagrama|diagram)";
 const CAPTION = new RegExp(`^${CAPTION_WORDS}\\.?\\s*((?:[a-z]\\.)?\\d+(\\.\\d+)?|[ivxlc]+)\\s*([.:\\-–—|]|\\s|$)`, "i");
 const STRICT_CAPTION = new RegExp(`^${CAPTION_WORDS}\\.?\\s*((?:[a-z]\\.)?\\d+(\\.\\d+)?|[ivxlc]+)\\s*[.:\\-–—|]`, "i");
 const MATH_WORDS = new Set(["sen", "sin", "cos", "tg", "tan", "cotg", "cot", "sec", "cossec", "csc", "log", "ln", "exp", "lim", "max", "min", "arg", "sup", "inf", "det", "mod", "mdc", "mmc", "dx", "dy", "dt", "sgn", "if", "else", "otherwise", "for", "where", "and", "or", "with", "all"]);
-const LABEL = /^\p{L}{3,}:\s/u; // a word and a colon open the line
+const LABEL = /^\p{L}{3,}:\s/u;
 const KEY_VALUE = /^[^:]{2,40}:\s+\S/;
 const EQ_NUMBER = /^\(\s*\d{1,3}(\.\d{1,3})?[a-z]?\s*\)$/;
 const PAGE_NUMBER = /^\s*(?:(?:p[áa]g(?:ina)?|page|p)\.?\s*)?[-–—(\[]?\s*(\d{1,4}|[ivxlcdm]{1,6})\s*[-–—)\]]?(?:\s*(?:\/|de|of)\s*\d{1,4})?\s*$/i;
 
-// ---------------------------------------------------------------- small helpers
 const median = (arr) => {
   if (!arr.length) return 0;
   const s = [...arr].sort((a, b) => a - b);
@@ -136,10 +126,6 @@ function modeSize(chars) {
   return best;
 }
 
-// ---------------------------------------------------------------- spans
-// `a` and `b` are neighbours in a word set in faked small caps: one a capital, the other a
-// smaller lowercase letter on the same baseline, its top well under the capital's. Their boxes
-// are squeezed, so the gap between them says nothing about a word break.
 function smallCapPair(a, b) {
   if (b.space === 2 || !/\p{L}/u.test(a.c) || !/\p{L}/u.test(b.c)) return false;
   const [big, small] = charSize(a) >= charSize(b) ? [a, b] : [b, a];
@@ -147,8 +133,6 @@ function smallCapPair(a, b) {
     b.x0 - a.x1 < charSize(big) * 1.5;
 }
 function segmentsOf(chars, main) {
-  // The text size: the biggest one a fair share of the glyphs have. (In "MnO2(s) + CO2(g)"
-  // the indices outnumber the letters.)
   const tally = new Map();
   for (const c of chars) { const k = Math.round(charSize(c) * 2) / 2; tally.set(k, (tally.get(k) || 0) + 1); }
   for (const [s, n] of tally) if (n >= Math.max(2, chars.length * 0.2) && s > main) main = s;
@@ -156,7 +140,6 @@ function segmentsOf(chars, main) {
   for (let i = 1; i < chars.length; i++) if (chars[i].space < 2) gaps.push(chars[i].x0 - chars[i - 1].x1);
   const tracking = gaps.length >= 3 ? Math.max(0, median(gaps)) : 0;
   const wordGap = tracking + Math.max(main, 1) * WORD_GAP_EM;
-  // A glyph small enough to be one: only then are indices looked for.
   const scripts = Math.min(...chars.map(charSize)) < main * 0.96;
   const normal = chars.filter((c) => Math.abs(charSize(c) - main) <= main * 0.05);
   const base = median((normal.length ? normal : chars).map((c) => c.y1));
@@ -166,27 +149,21 @@ function segmentsOf(chars, main) {
     if (!scripts) return "n";
     const sz = charSize(ch);
     if (sz < main * 0.86 && /\p{Ll}/u.test(ch.c) && ch.y0 - top > main * 0.2 && main * 0.05 < base - ch.y1 && base - ch.y1 < main * 0.3) {
-      // Faked small caps ("QUESTÃO" set as "Q" + smaller "uest"…): a small lowercase letter
-      // whose top stays well under the capitals' — an exponent reaches up to it. On the line,
-      // its shallower descent ends above the box of the capitals; an index ends level or under.
       smallCaps.add(ch);
       return "n";
     }
     if (sz < main * 0.86) {
       if (base - ch.y1 > main * 0.2) return "sup";
       if (ch.y1 - base > main * 0.08) return "sub";
-      // A small letter of another font, its box shorter: its middle says it hangs under the
-      // line ("𝜃L" with L at two thirds of the size; the "2" of "CO2").
       if (sz < main * 0.75 && /[\p{L}\p{N}]/u.test(ch.c) && (ch.y0 + ch.y1) / 2 - (top + base) / 2 > main * 0.12) return "sub";
-    } else if (sz < main * 0.96) { // barely smaller ("cm³" at 90 %): the shift must be clear
+    } else if (sz < main * 0.96) {
       if (base - ch.y1 > main * 0.25) return "sup";
       if (ch.y1 - base > main * 0.15) return "sub";
     }
     return "n";
   });
-  // A glyph of another font inside an index ("(ℓ)" with a script l) follows its neighbours.
   for (let k = 1; k < chars.length - 1; k++) {
-    const offLine = Math.abs(chars[k].y1 - base) > main * 0.08; // ("O" in "H2O2" stays on the line)
+    const offLine = Math.abs(chars[k].y1 - base) > main * 0.08;
     if (kinds[k] === "n" && offLine && kinds[k - 1] !== "n" && kinds[k - 1] === kinds[k + 1] &&
         Math.max(chars[k].x0 - chars[k - 1].x1, chars[k + 1].x0 - chars[k].x1) <= main * 0.2) kinds[k] = kinds[k - 1];
   }
@@ -196,13 +173,12 @@ function segmentsOf(chars, main) {
     const kind = kinds[k];
     const gap = prev ? ch.x0 - prev.x1 : 0;
     let space = prev !== null && (ch.space === 2 || gap > wordGap || (ch.space && gap > wordGap * 0.6) ||
-      // (where the font changes, a symbol's loose box can cover the gap: "θ na figura")
       (Boolean(ch.space) && ch.font !== prev.font && gap > -0.5 && /\p{L}/u.test(ch.c) && /\p{L}/u.test(prev.c)));
-    if (ch.c === "," && ch.space < 2) space = false; // a gap left by an inline icon ("Wu [iD], Fellow")
-    if (kind !== "n" && gap <= main * 0.35) space = false; // an exponent hugs its base ("x²")
+    if (ch.c === "," && ch.space < 2) space = false;
+    if (kind !== "n" && gap <= main * 0.35) space = false;
     if (prev && (smallCaps.has(ch) || smallCaps.has(prev)) &&
         (smallCapPair(prev, ch) || (ch.space < 2 && /\p{L}/u.test(ch.c) && /\p{L}/u.test(prev.c) && charSize(ch) === charSize(prev))))
-      space = false; // the boxes of faked small caps are unreliable: trust real spaces
+      space = false;
     if (out.length && out[out.length - 1][0] === kind) out[out.length - 1][1] += (space ? " " : "") + ch.c;
     else {
       if (space && out.length) out[out.length - 1][1] += " ";
@@ -213,22 +189,14 @@ function segmentsOf(chars, main) {
   return out;
 }
 
-// Fractions and radicals are drawn, not typed: a numerator, a rule, a denominator; a root sign
-// made of strokes over its radicand. Read as plain glyphs they come out as "5 12" and "10 2".
-// The geometry says what they are, so they are put back on the line as "5⁄12" and "10√2"
-// (and later written as \frac{5}{12}, \sqrt{2} in LaTeX).
-const FRACTION_SLASH = String.fromCharCode(0x2044); // numerator ⁄ denominator, until the text is written out
-const FRACTION_END = String.fromCharCode(0x2064); // invisible: where the denominator stops ("1⁄2" + "O2", not "1⁄2O")
-const FRACTION_START = String.fromCharCode(0x2063); // invisible: where the numerator starts ("3" + "1⁄2", not "31⁄2")
-// The typeset marks as readable text: "1⁄2" + end mark + "O" -> "1/2 O".
+const FRACTION_SLASH = String.fromCharCode(0x2044);
+const FRACTION_END = String.fromCharCode(0x2064);
+const FRACTION_START = String.fromCharCode(0x2063);
 const plainMath = (text) => text.replaceAll(FRACTION_SLASH, "/")
   .replace(new RegExp(`${FRACTION_END}(?=[\\p{L}\\d])`, "gu"), " ").replaceAll(FRACTION_END, "")
-  .replace(new RegExp(`(?<=[\\p{L}\\d])${FRACTION_START}`, "gu"), " ").replaceAll(FRACTION_START, ""); // a mixed number: "3 1/2"
+  .replace(new RegExp(`(?<=[\\p{L}\\d])${FRACTION_START}`, "gu"), " ").replaceAll(FRACTION_START, "");
 const GROUPING = new Set([..."+-−–±·×÷=<>,;"]);
 const mathGroup = (group) => group.length > 1 && group.slice(1).some((c) => GROUPING.has(c.c) || c.space);
-// A root sign drawn as one path, hook and bar together: a small drawing over its radicand,
-// open on the left (where the hook is) and flush on the right. Nested roots ("√(2 − √3)")
-// are two such drawings. The sign goes back on the line as "√( … )".
 function drawnRoots(chars, g) {
   if (!chars.length || !g.ink.length || g.ink.length > 2000) return chars;
   const added = [], used = [], dropped = [];
@@ -250,7 +218,7 @@ function drawnRoots(chars, g) {
     if (!(0.7 * size <= y1 - y0 && y1 - y0 <= 2.5 * size && 0.3 * size <= left && left <= 1.2 * size &&
       -1 <= right && right <= 0.35 * size && left > right + 0.25 * size &&
       top - 0.6 * size <= y0 && y0 <= top + 0.2 * size &&
-      Math.abs(Math.max(...inside.map((c) => c.y1)) - y1) <= 0.4 * size)) continue; // it ends on the baseline
+      Math.abs(Math.max(...inside.map((c) => c.y1)) - y1) <= 0.4 * size)) continue;
     const group = [...inside].sort((p, q) => p.x0 - q.x0);
     const head = group[0];
     const wrap = group.length > 1 && !group.every((c) => /^[0-9]$/.test(c.c));
@@ -264,13 +232,10 @@ function drawnRoots(chars, g) {
   }
   if (!used.length) return chars;
   g.ink = g.ink.filter((b) => !used.includes(b));
-  // (a filled sign is a coloured area too: it is no bar of a chart)
   if (g.fills) g.fills = g.fills.filter((f) => !used.some((b) => inside(f, b, 0.5)));
   return [...chars.filter((c) => !dropped.includes(c)), ...added];
 }
 const ROOT_SIGNS = { 3: "∛", 4: "∜" };
-// A root's index ("∛6"): one small figure tucked into the hook, standing above the radicand's
-// baseline, before it.
 function rootIndex(inside) {
   const small = inside.filter((c) => c.c in ROOT_SIGNS), big = inside.filter((c) => !small.includes(c));
   if (small.length !== 1 || !big.length) return [];
@@ -291,17 +256,11 @@ function typesetMath(chars, g) {
   rules.sort((p, q) => p[0] - q[0] || p[1] - q[1] || p[2] - q[2]);
   const size = (c) => c.y1 - c.y0, cx = (c) => (c.x0 + c.x1) / 2, cy = (c) => (c.y0 + c.y1) / 2;
   const gone = new Set(), put = new Map(), after = new Map();
-  const drawn = []; // where a sign's strokes are
+  const drawn = [];
   const glyph = (c, x0, y0, x1, y1, like, space = 0) => ({ ...like, c, x0, y0, x1, y1, space, newline: false });
-  // Glyphs on the same row right beside the rule: the row is a line of text, and the rule
-  // an underline or a table border.
-  // (Not the glyphs over a bar of their own at the same height: the next fraction of
-  // "1/25 × 1/24"; nor the stop after "√3⁄2.".)
-  // The labels of options ("a)", "c)") beside a fraction do not make its row a line of text.
   const labels = new Set();
   for (let i = 1; i < chars.length; i++) {
     if (chars[i].c === ")" && "abcdeABCDE".includes(chars[i - 1].c) && chars[i - 1].c.length === 1 && (i < 2 || !/\p{L}/u.test(chars[i - 2].c) ||
-      // (the end of the line above does not count: "… é" / "a)")
       Math.abs(cy(chars[i - 2]) - cy(chars[i - 1])) > size(chars[i - 1]) * 0.5)) { labels.add(i - 1); labels.add(i); }
   }
   const rowGoesOn = (idx, x0, x1, sz, y) => {
@@ -309,7 +268,7 @@ function typesetMath(chars, g) {
     const mid = median(idx.map((i) => cy(chars[i])));
     const bars = rules.filter(([ry, a, b]) => Math.abs(ry - y) <= 1.5 && !(a === x0 && b === x1));
     return chars.some((c, i) => !members.has(i) && !".,;:".includes(c.c) && Math.abs(cy(c) - mid) < sz * 0.2 &&
-      Math.abs(size(c) - sz) <= sz * 0.06 && // (an index beside it is not its row)
+      Math.abs(size(c) - sz) <= sz * 0.06 &&
       ((x0 - sz * 1.5 <= c.x1 && c.x1 <= x0 + 0.5) || (x1 - 0.5 <= c.x0 && c.x0 <= x1 + sz * 1.5)) &&
       !bars.some(([, a, b]) => a - 1 <= cx(c) && cx(c) <= b + 1));
   };
@@ -322,7 +281,7 @@ function typesetMath(chars, g) {
     });
     if (!den.length || num.length > 40 || den.length > 40) continue;
     let raised = [];
-    if (num.length) { // an exponent in the numerator stands higher than the rest: "√5 x²"
+    if (num.length) {
       const top = Math.min(...num.map((i) => chars[i].y0)), nsz = median(num.map((i) => size(chars[i])));
       chars.forEach((c, i) => {
         if (gone.has(i) || put.has(i) || num.includes(i) || den.includes(i) || !(x0 - 1 <= cx(c) && cx(c) <= x1 + 1)) return;
@@ -332,13 +291,13 @@ function typesetMath(chars, g) {
       for (let k = num.length - 1; k >= 0; k--) if (".,".includes(chars[num[k]].c) && cx(chars[num[k]]) > x1 - 1) num.splice(k, 1);
       num.sort((a, b) => a - b);
     }
-    for (let k = den.length - 1; k >= 0; k--) if (".,".includes(chars[den[k]].c) && cx(chars[den[k]]) > x1 - 1) den.splice(k, 1); // "2⁄3."
+    for (let k = den.length - 1; k >= 0; k--) if (".,".includes(chars[den[k]].c) && cx(chars[den[k]]) > x1 - 1) den.splice(k, 1);
     if (!den.length) continue;
     const up = new Set(raised.map((i) => chars[i]));
     const sz = median([...num, ...den].map((i) => size(chars[i])));
     const span = (part) => Math.max(...part.map((i) => chars[i].x1)) - Math.min(...part.map((i) => chars[i].x0));
     const width = Math.max(...[num, den].filter((p) => p.length).map(span));
-    if (num.length) { // --- a fraction
+    if (num.length) {
       if (x1 - x0 > width + sz * 1.5 || rowGoesOn(num, x0, x1, sz, y) || rowGoesOn(den, x0, x1, sz, y)) continue;
       const first = Math.min(...num, ...den);
       const parts = [[FRACTION_START, chars[first]]];
@@ -353,8 +312,6 @@ function typesetMath(chars, g) {
       parts.push([FRACTION_END, chars[first]]);
       const step = (x1 - x0) / parts.length;
       put.set(first, parts.map(([t, like], k) => glyph(t, x0 + k * step, y - sz / 2, x0 + (k + 1) * step - 0.01, y + sz / 2, like, k ? 0 : 1)));
-      // A stop set right after the fraction but written before it in the page's stream
-      // ("a) √5x²⁄5 .") follows it.
       const stops = [];
       for (let i = 0; i < first; i++) {
         const c = chars[i];
@@ -366,17 +323,13 @@ function typesetMath(chars, g) {
       drawn.push([x0 - 0.5, y - 0.5, x1 + 0.5, y + 0.5]);
       continue;
     }
-    // --- a root: the rule is the bar over the radicand, with the hook of the sign on its
-    // left and nothing closing it below (that would be a box or a table cell).
     if (x1 - x0 > width + sz * 0.8) continue;
     const top = Math.min(...den.map((i) => chars[i].y0)), bottom = Math.max(...den.map((i) => chars[i].y1));
-    // (The strokes of the hook come as thin rules or as small slanted drawings.)
     const strokes = [
       ...g.vrules.filter(([x, ya, yb]) => x0 - sz * 1.2 <= x && x <= x0 + 2 && ya < bottom && yb > top).map(([x, ya, yb]) => [x, yb - ya]),
       ...g.ink.filter((b) => x0 - sz * 1.2 <= b[0] && b[2] <= x0 + 2 && b[1] < bottom && b[3] > top).map((b) => [b[0], b[3] - b[1]]),
     ];
     const hook = strokes.some(([, h]) => h >= sz * 0.4) ? strokes.map(([x]) => x) : [];
-    // (A rule far wider than the bar is the frame around the whole line, not its floor.)
     const closed = g.hrules.some(([yy, a, b]) => bottom - sz * 0.3 <= yy && yy <= bottom + sz * 0.5 &&
       Math.min(b, x1) - Math.max(a, x0) >= (x1 - x0) * 0.5 && a >= x0 - sz * 2 && b <= x1 + sz * 2);
     if (!hook.length || Math.min(...hook) > x0 - sz * 0.12 || closed) continue;
@@ -384,17 +337,15 @@ function typesetMath(chars, g) {
     const group = [...den].sort((a, b) => chars[a].x0 - chars[b].x0);
     const head = chars[group[0]];
     const wrap = mathGroup(group.map((i) => chars[i])) || (group.length > 1 && !group.every((i) => /\d/.test(chars[i].c)));
-    // The sign starts where its hook does: no gap, no space, after "10" in "10√2".
     const sign = [glyph("√", Math.min(...hook), head.y0, head.x0 - 0.04, head.y1, head, 0)];
     if (wrap) sign.push(glyph("(", head.x0 - 0.03, head.y0, head.x0 - 0.02, head.y1, head));
     put.set(group[0], [...sign, { ...head, space: 0 }]);
     if (wrap) {
-      const tail = chars[group[group.length - 1]]; // (on the line, even after an exponent)
+      const tail = chars[group[group.length - 1]];
       after.set(group[group.length - 1], [glyph(")", tail.x1 + 0.01, head.y0, tail.x1 + 0.02, head.y1, head)]);
     }
   }
   if (!put.size) return chars;
-  // The strokes of these signs are not table borders, nor a drawing.
   const sign = (box) => drawn.some((d) => inside(box, d));
   g.hrules = g.hrules.filter(([y, a, b]) => !sign([a, y, b, y]));
   g.vrules = g.vrules.filter(([x, a, b]) => !sign([x, a, x, b]));
@@ -407,14 +358,10 @@ function typesetMath(chars, g) {
   return out;
 }
 const bare = (group) => (group.startsWith("(") && group.endsWith(")") ? group.slice(1, -1) : group);
-// "5⁄12" -> "\frac{5}{12}", "√(x+1)" -> "\sqrt{x+1}"
-// (a bracketed part may hold one more pair: "(√(2−√3))⁄2")
 const FRACTION_RE = /⁣?(\((?:[^()]|\([^()]*\))*\)|[^\s()⁄⁤⁣]+)⁄(\((?:[^()]|\([^()]*\))*\)|[^\s()⁄⁤⁣]*[^\s()⁄⁤⁣.,;:])⁤?/g;
 function mathLatex(text) {
-  // (the radicand's brackets nested at any depth: "√(2−√3)")
   return sqrtArgs(text).replace(FRACTION_RE, (_, a, b) => `\\frac{${bare(a)}}{${bare(b)}}`);
 }
-// "x²+ y²= 4": an operator spaced on one side only gets its other space.
 const operatorGaps = (t) => t
   .replace(/(?<=[\p{L}\d)\]²³])([=+−<>≤≥≠]) (?=\S)/gu, " $1 ")
   .replace(/(?<=\S) ([=+−<>≤≥≠])(?=[\p{L}\d(\[√])/gu, " $1 ");
@@ -423,15 +370,14 @@ export function segmentsText(segs) {
   return operatorGaps(plainMath(segs
     .map(([kind, text]) => {
       if (kind === "n") return text;
-      const tail = /\s$/.test(text) ? " " : ""; // the word gap after it: "10⁹ e", not "10⁹e"
+      const tail = /\s$/.test(text) ? " " : "";
       const core = text.trim();
       if (kind === "sup" && /[oº]$/.test(core) && !/\p{L}/u.test(core.slice(-2, -1))) {
-        // A raised "o" after a number is the degree sign: "10⁻⁷ °C", "30o".
         const head = core.slice(0, -1);
         return (head ? (mapChars(head, SUP_FROM, SUP_TO) ?? `^(${head})`) : "") + "°" + tail;
       }
       const state = kind === "sub" ? /\((s|l|ℓ|g|aq|v|c)\)$/.exec(text.trim()) : null;
-      if (state) { // "CO2(g)": the index, then the state of matter written plainly
+      if (state) {
         const head = text.trim().slice(0, state.index);
         const lowered = head ? mapChars(head, SUB_FROM, SUB_TO) : "";
         if (lowered !== null) return lowered + state[0] + tail;
@@ -454,8 +400,6 @@ function segmentsLatex(segs) {
     .replace(/\s+/g, " ")
     .trim());
 }
-// The index set under a sum is a line of its own, read last: "∑ Pᵢ … ᵢ" -> "\sum_{i} Pᵢ …".
-// Function names upright: "log_{2}" -> "\log_{2}".
 function tidyLatex(t) {
   const BIG = /\\(sum|prod)(?![_^a-zA-Z])/;
   const m = /\s_\{([^{}]{1,8})\}$/.exec(t);
@@ -478,7 +422,6 @@ class Span {
     this.italic = f.filter((x) => x.italic).length > n * 0.6;
     this.mono = f.filter((x) => x.mono).length > n * 0.8;
     this.math = f.filter((x) => x.math).length / n;
-    // Rotated text (side stamps, axis titles): stream order, no baseline logic.
     this.segments = rotated
       ? [["n", chars.map((c, i) => (c.space && i ? " " : "") + c.c).join("")]]
       : segmentsOf(chars, this.size);
@@ -488,8 +431,6 @@ class Span {
   get height() { return this.y1 - this.y0; }
 }
 
-// A drop cap (a big "T" spanning the first lines of a paragraph) would fuse the lines
-// beside it into one. Put it on its first line, right before the word it starts.
 function dropCaps(chars) {
   if (chars.length < 20) return chars;
   const typical = median(chars.map(charSize));
@@ -531,8 +472,6 @@ function buildSpans(chars, fonts, guttersOut = []) {
   if (cur.length) raw.push(cur);
 
   const lines = mergeFragments(raw);
-  // The page's column gutters, from its runs of words: a gap that swallows a whole gutter
-  // joins two columns (an equation number drawn right before the next column's line).
   const runs = [];
   for (const line of lines) {
     const size = Math.max(median(line.map(charSize)), 4);
@@ -556,8 +495,6 @@ function buildSpans(chars, fonts, guttersOut = []) {
       if (line[i].space || g > size * WORD_GAP_EM) wordGaps.push(g);
     }
     const typical = wordGaps.length >= 3 ? median(wordGaps) : 0;
-    // The line sets its word gaps with real space glyphs: a gap this wide without one is a
-    // jump of the pen — an equation number followed by the next column's line.
     const spaced = line.filter((c) => c.space === 2).length >= 3;
     let piece = [line[0]];
     for (let i = 1; i < line.length; i++) {
@@ -578,7 +515,6 @@ function buildSpans(chars, fonts, guttersOut = []) {
   return joinMarkers(spans, gaps);
 }
 
-// Accents drawn as their own glyph (TeX OT1 fonts): "Computa¸ca˜o" -> "Computação".
 const SPACING_ACCENTS = {
   "´": "́", "ˊ": "́", "ˋ": "̀", "˜": "̃", "ˆ": "̂",
   "¨": "̈", "¸": "̧", "˚": "̊", "ˇ": "̌", "˘": "̆",
@@ -592,8 +528,6 @@ function composeAccent(base, accent) {
   const composed = (base.slice(-1) + mark).normalize("NFC");
   return [...composed].length === 1 ? base.slice(0, -1) + composed : null;
 }
-// The letter is the neighbour the accent overlaps; on a tie, accents above attach to the
-// previous letter and cedillas/ogoneks to the next one (TeX's drawing order).
 function composeAccents(line) {
   if (!line.some((c) => SPACING_ACCENTS[c.c])) return line;
   const out = [...line];
@@ -613,16 +547,12 @@ function composeAccents(line) {
     if (best === null) { i++; continue; }
     out[best].c = composeAccent(out[best].c, acc.c);
     out.splice(i, 1);
-    // Drawing the accent moves the pen back, so a fake space shows up before the next letter.
     const nxt = out[best + 1];
     if (nxt && nxt.x0 - out[best].x1 < Math.max(charSize(nxt), 4) * 0.15) nxt.space = 0;
   }
   return out;
 }
 
-// Glyphs of one visual line, left to right. A limit set under or over an operator ("max"
-// with its subscript below) overlaps it sideways: it goes right after the glyphs it is
-// stacked on, as one piece, instead of being shuffled into them.
 function orderLine(fragments) {
   if (fragments.length === 1) return [...fragments[0]].sort((a, b) => a.x0 - b.x0);
   const sizes = fragments.map((f) => median(f.map(charSize)));
@@ -653,19 +583,10 @@ function mergeFragments(lines) {
     Math.max(...ln.map((c) => c.x1)), Math.max(...ln.map((c) => c.y1)),
   ]);
   const sizes = lines.map((ln) => median(ln.map(charSize)));
-  // Where the text of each fragment sits, whatever tall glyph (a big operator, a limit)
-  // stretches its box: two lines of a formula-heavy paragraph have overlapping boxes.
   const mids = lines.map((ln) => median(ln.map((c) => (c.y0 + c.y1) / 2)));
-  // A merged line is measured by its main fragment (the text), not by the exponent that
-  // happened to be drawn first.
   const counts = lines.map((ln) => ln.length), mainLen = lines.map((ln) => ln.length);
   const byPlace = (a, b) => boxes[a][1] - boxes[b][1] || boxes[a][0] - boxes[b][0];
   const all = lines.map((_, i) => i);
-  // The lines of text first; then each short piece (an exponent, an index, a limit) joins
-  // the line it overlaps most, whichever was drawn first. Between two tight lines, the
-  // index of the upper one and the exponent of the lower one sit at the same height.
-  // (Short pieces set at the text size — "·K", ")" — go before the raised or lowered ones,
-  // so that an exponent finds the letter it belongs to already in place.)
   const mains = all.filter((i) => counts[i] > 6).sort(byPlace);
   const typical = median((mains.length ? mains : all).map((i) => sizes[i]));
   const plain = new Set(all.filter((i) => counts[i] <= 6 && sizes[i] >= typical * 0.95));
@@ -689,23 +610,17 @@ function mergeFragments(lines) {
         if (overlap / h + 1 > best) [target, best] = [j, overlap / h + 1];
         continue;
       }
-      // A superscript/subscript drawn on its own: smaller glyphs (or a short piece), partly
-      // overlapping, glued to the bigger fragment. Two full lines of the same text, one of
-      // them taller because of its own scripts, are not that.
       const small = hi <= hj ? i : j;
-      const big = small === i ? j : i; // the script is the piece that is both shorter and set smaller
+      const big = small === i ? j : i;
       const script = sizes[small] <= sizes[big] * 0.85 || counts[small] <= 6;
-      const lone = counts[small] <= 6 && overlap >= h * 0.35; // an exponent placed on its own
+      const lone = counts[small] <= 6 && overlap >= h * 0.35;
       if (plain.has(i) || !((h <= Math.max(hi, hj) * 0.8 || lone) && overlap >= h * 0.2 && script)) continue;
       if (!short) {
         if (bi[0] <= bj[2] + h * 0.4 && bj[0] <= bi[2] + h * 0.4) { target = j; break; }
         continue;
       }
-      // Glued to a glyph of that line, not just somewhere along it.
       const glyphs = out.get(j).flat();
       const near = glyphs.some((c) => Math.max(c.x0 - bi[2], bi[0] - c.x1, 0) <= h * 0.5);
-      // An exponent sits in a gap of its own line; over the other line it hangs above (or
-      // below) that line's letters.
       const reach = Math.max(0.8, (bi[2] - bi[0]) * 0.12);
       const clash = glyphs.some((c) => Math.min(c.x1, bi[2]) - Math.max(c.x0, bi[0]) > reach);
       const score = overlap / h - (clash ? 1 : 0);
@@ -724,8 +639,6 @@ function mergeFragments(lines) {
       boxes[target] = [Math.min(bj[0], bi[0]), Math.min(bj[1], bi[1]), Math.max(bj[2], bi[2]), Math.max(bj[3], bi[3])];
     }
   }
-  // A line cut into pieces by its own indices ("H", "2", "O", "2(aq)", "+ I"…): pieces on
-  // one baseline that now touch, with their indices attached, are that line.
   merged.sort(byPlace);
   for (let k = 0; k < merged.length;) {
     const a = merged[k];
@@ -748,7 +661,6 @@ const isMarker = (text) => {
   return (t.length === 1 && BULLETS.has(t)) || new RegExp(ENUM.source + "$").test(t);
 };
 
-// (An equation number at the end of a column is not the marker of the next column's line.)
 function joinMarkers(spans, gaps = []) {
   const out = [];
   const left = spans.length ? Math.min(...spans.map((s) => s.x0)) : 0;
@@ -757,7 +669,6 @@ function joinMarkers(spans, gaps = []) {
     if (i + 1 < spans.length && isMarker(s.text)) {
       const nxt = spans[i + 1];
       const sameRow = Math.min(s.y1, nxt.y1) - Math.max(s.y0, nxt.y0) > Math.min(s.height, nxt.height) * 0.4;
-      // (A gutter has a column of text on its left; the gap after "a)" has only "a)".)
       const overGutter = gaps.some(([g0, g1]) => s.x1 <= g0 + 2.5 && nxt.x0 >= g1 - 2.5 && g0 - left >= 100);
       if (sameRow && !overGutter && nxt.x0 - s.x1 >= 0 && nxt.x0 - s.x1 < Math.max(s.size, 6) * 4) {
         nxt.chars[0].space = 2;
@@ -771,7 +682,6 @@ function joinMarkers(spans, gaps = []) {
   return out;
 }
 
-// ---------------------------------------------------------------- reading order (column-aware XY-cut)
 function atom(kind, x0, y0, x1, y1, extra = {}) {
   return { kind, x0, y0, x1, y1, ...extra };
 }
@@ -824,17 +734,11 @@ function splitColumns(items, minGap, pageGaps = [], proseGaps = []) {
   for (const [g0, g1] of gs) {
     const left = rest.filter((a) => a.x1 <= g0 + 0.01);
     const right = rest.filter((a) => a.x0 >= g1 - 0.01);
-    // A table has its rows one after the other. One row of short pieces over the gutter
-    // (an equation beside a short line of the other column) is not a table.
     const across = rows.map((row) => !!row && row.some((a) => a.x1 <= g0 + 0.01) && row.some((a) => a.x0 >= g1 - 0.01));
     let run = 0, longest = 0;
     for (const hit of across) { run = hit ? run + 1 : 0; longest = Math.max(longest, run); }
     const cutsTable = longest >= 3 || (across.length > 0 && across.every(Boolean));
-    // The page's own gutter splits even when one side is not prose (the labels of a chart).
-    // (Never through the rows of a table, however few.)
     const known = (textLike(left) || textLike(right)) && !across.some(Boolean) && pageGaps.some(([a, b]) => Math.min(b, g1) - Math.max(a, g0) >= (b - a) * 0.5);
-    // Short lines on both sides of the gutter of a page set in prose columns (the options of
-    // two questions side by side) when the right side starts right where that column does.
     const flush = right.length > 0 && proseGaps.some(([a, b]) => Math.min(b, g1) - Math.max(a, g0) >= (b - a) * 0.5 && Math.abs(Math.min(...right.map((x) => x.x0)) - b) <= 3);
     if (left.length && right.length && !cutsTable && (known || (textLike(left) && textLike(right)) || flush)) {
       cols.push(left);
@@ -845,27 +749,20 @@ function splitColumns(items, minGap, pageGaps = [], proseGaps = []) {
   cols.push(rest);
   return cols;
 }
-// The gutters of the page that run between columns of prose: lines of text on both sides.
 function proseGutters(spans, gaps) {
   return gaps.filter(([a, b]) => Math.min(
     spans.filter((s) => s.x1 <= a + 3 && s.text.length >= PROSE_LINE_CHARS).length,
     spans.filter((s) => s.x0 >= b - 3 && s.text.length >= PROSE_LINE_CHARS).length) >= 5);
 }
-// A row of the two prose columns, not of a table: nothing over the gutter, and the right side
-// starts where that column does.
 function straddlesProseGutter(band, proseGaps) {
   return proseGaps.some(([a, b]) => {
     const right = band.filter((x) => x.x0 >= b - 3).map((x) => x.x0);
     return right.length > 0 && Math.abs(Math.min(...right) - b) <= 3 && band.some((x) => x.x1 <= a + 3) && !band.some((x) => x.x0 < a && x.x1 > b);
   });
 }
-// A row inside one of the prose columns (the labels of a small figure, "Terra  P  Lua"):
-// not a table set under the columns.
 function inProseColumn(band, proseGaps) {
   return proseGaps.some(([a, b]) => band.every((x) => x.x1 <= a + 3) || band.every((x) => x.x0 >= b - 3));
 }
-// A bold title alone under one column, with a line as wide as the page right after it: it
-// opens what follows ("QUESTÃO 34" under options a) b), beside c) d)), read after both columns.
 function headingOverWide(band, above, below) {
   if (band.length !== 1 || !band[0].span || !band[0].span.bold || !below.length || !above.length) return false;
   const a = band[0];
@@ -873,7 +770,6 @@ function headingOverWide(band, above, below) {
   const wide = below.some((x) => x.x1 - x.x0 >= width * 0.8);
   return wide && a.x1 - a.x0 < width * 0.4 && a.y0 - Math.max(...above.map((x) => x.y1)) >= (a.y1 - a.y0) * 0.8;
 }
-// An exponent kept as a raised glyph inside a fraction's LaTeX: "x²" -> "x^2".
 function raisedLatex(t) {
   return scriptStyle(t.replace(new RegExp(`([${SUP_TO}]+)|([${SUB_TO}]+)`, "gu"), (m, up, down) => up
     ? `^{${[...up].map((c) => SUP_FROM[[...SUP_TO].indexOf(c)]).join("")}}`
@@ -891,7 +787,6 @@ function readingOrder(items, minGap, pageGaps = [], proseGaps = []) {
     const band = bands[k];
     const last = groups[groups.length - 1];
     const union = [...last, ...band];
-    // Look two bands ahead: a short heading on a column ("Abstract") proves itself with the lines below.
     const ahead = bands.slice(k + 1, k + 3).flat();
     if (tableRow(band) && !tableRow(last.slice(-1)) && !straddlesProseGutter(band, proseGaps) && !inProseColumn(band, proseGaps)) groups.push(band);
     else if (headingOverWide(band, last, bands[k + 1] || [])) groups.push(band);
@@ -906,7 +801,6 @@ function readingOrder(items, minGap, pageGaps = [], proseGaps = []) {
   return out;
 }
 
-// ---------------------------------------------------------------- tables
 function cluster(values, tol) {
   const out = [];
   for (const v of [...values].sort((a, b) => a - b)) {
@@ -932,8 +826,6 @@ function proseBetween(spans, x0, x1, ya, yb) {
     return s.text.split(/\s+/).filter((w) => w.length >= 2 && /^\p{L}/u.test(w)).length >= 7;
   });
 }
-// The rules less the boxes drawn around one line of text ("QUESTÃO 39" in a frame reaching
-// into the margin): no table, and touching the table under it, it would take the heading in.
 function withoutLabelFrames(H, V, spans) {
   if (!spans.length) return [H, V];
   const dropH = new Set(), dropV = new Set();
@@ -962,9 +854,6 @@ function ruledRegions(g, spans = []) {
   H.forEach(([hy, hx0, hx1], i) => V.forEach(([vx, vy0, vy1], j) => {
     if (hx0 - tol <= vx && vx <= hx1 + tol && vy0 - tol <= hy && hy <= vy1 + tol) parent[find(i)] = find(H.length + j);
   }));
-  // Stacked rules of similar extent (booktabs) — unless running text sits between them:
-  // a page-header rule and a table further down are not one table.
-  // Rules tied to vertical rules are a full grid: two Word tables of equal width stay apart.
   const gridded = new Set(V.map((_, j) => find(H.length + j)));
   for (let i = 0; i < H.length; i++)
     for (let j = i + 1; j < H.length; j++) {
@@ -991,8 +880,6 @@ function ruledRegions(g, spans = []) {
     const y0 = Math.min(...hs.map((h) => h[0]), ...vs.map((v) => v[1]));
     const y1 = Math.max(...hs.map((h) => h[0]), ...vs.map((v) => v[2]));
     if (x1 - x0 < 30 || y1 - y0 < 8) continue;
-    // Frames that overlap (heading boxes of two columns) touch into a grid in steps: its top
-    // and bottom rules each run along a part only. A table's run across it.
     const byPos = [...hs].sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
     const top = byPos[0], bottom = byPos[byPos.length - 1];
     if (vs.length && Math.max(top[2] - top[1], bottom[2] - bottom[1]) < (x1 - x0) * 0.7) continue;
@@ -1017,8 +904,6 @@ function charsText(chars) {
     .filter(Boolean)
     .join("\n");
 }
-// A run of glyphs without a space: the unit placed in a table cell, so a column boundary
-// never cuts "0,014" or "Brasília" in two.
 function wordsOf(span) {
   const size = Math.max(span.size, 4);
   const words = [];
@@ -1035,8 +920,6 @@ function wordsOf(span) {
     cy: median(chars.map((c) => (c.y0 + c.y1) / 2)),
   }));
 }
-// Column boundaries: vertical whitespace channels no word crosses. Rows with far fewer words
-// than usual (a title spanning columns, a "Fase 1" divider) stay out of the projection.
 function projectionColumns(spans, x0, x1) {
   const bands = bandsOf(spans.map((s) => atom("span", s.x0, s.y0, s.x1, s.y1, { span: s })))
     .map((band) => band.flatMap((a) => wordsOf(a.span)));
@@ -1086,7 +969,6 @@ function bandRows(spans) {
   edges.push(Math.max(...bands[bands.length - 1].map((a) => a.y1)));
   return edges;
 }
-// A rule row holding 3+ text lines that each have 2+ cells is really several rows.
 function looksUnruledRows(spans, ys) {
   for (let k = 0; k < ys.length - 1; k++) {
     const ins = spans.filter((s) => ys[k] <= (s.y0 + s.y1) / 2 && (s.y0 + s.y1) / 2 <= ys[k + 1]);
@@ -1095,9 +977,6 @@ function looksUnruledRows(spans, ys) {
   }
   return false;
 }
-// Row edges when rules don't separate every row (booktabs): decided inside each interval
-// between rules — gaps of two sizes: only the big ones split rows; a line filling far fewer
-// columns than the one above, set tight under it, continues its cells.
 function logicalRows(spans, ys, xs) {
   const edges = [...ys];
   for (let k = 0; k < ys.length - 1; k++) {
@@ -1132,8 +1011,6 @@ function detectRuledTables(spans, g) {
     if (!idx.length) continue;
     const ins = idx.map((i) => spans[i]);
     if (!realV) xs = projectionColumns(ins, x0, x1);
-    // Trust the rules of a full grid (cells may wrap); split by text bands only when rules
-    // just frame the table (booktabs) or a rule row clearly holds several rows.
     if (!realV) ys = logicalRows(ins, ys, xs);
     const block = tableBlock(bbox, gridRows(ins.flatMap(wordsOf), xs, ys));
     if (!block) continue;
@@ -1152,8 +1029,6 @@ function distinctColumns(band, cols) {
   }
   return true;
 }
-// The options of a question set two by two ("a) 1 e 2.  c) 2 e 3." over "b) …  d) …") read as
-// a table: they are the options, in the order of their letters.
 const OPTION_CELL = /^\(?([a-eA-E])[).]\s*([\s\S]*)$/;
 function optionGrid(table) {
   const found = new Map();
@@ -1217,7 +1092,6 @@ function unruledTable(bands, start, body) {
   return [tableBlock(bbox, rows), j];
 }
 
-// ---------------------------------------------------------------- figures
 function clusterBoxes(boxes, gap) {
   let bs = boxes.map((b) => [...b]);
   let changed = true;
@@ -1235,9 +1109,6 @@ function clusterBoxes(boxes, gap) {
   }
   return bs;
 }
-// Vector charts: clusters of non-rule ink grown to take in their axes, ticks and legend frame.
-// Rectangles of rules holding many vector marks and little text: the axes of a plot whose
-// marks are too sparse to cluster (scatter plots). A table is the opposite.
 function plotFrames(g, spans) {
   const H = mergeRules(g.hrules), V = mergeRules(g.vrules);
   if (V.length > 200 || g.ink.length < 8) return [];
@@ -1256,11 +1127,9 @@ function plotFrames(g, spans) {
     }
   return frames;
 }
-// Bars drawn as filled boxes standing on one line (or starting from one), of one width and of
-// lengths that differ — a bar chart. (The shaded cells of a table are all as tall.)
 function barCharts(fills) {
   const out = [];
-  for (const axis of [0, 1]) { // 0: bars standing on a baseline; 1: bars running from a left edge
+  for (const axis of [0, 1]) {
     const bars = fills.filter((b) => Math.min(b[2] - b[0], b[3] - b[1]) >= 2);
     const key = axis ? (b) => b[0] : (b) => b[3];
     const thick = axis ? (b) => b[3] - b[1] : (b) => b[2] - b[0];
@@ -1277,20 +1146,15 @@ function barCharts(fills) {
   }
   return out;
 }
-// Ruled regions with arrowheads in them (small filled marks): a diagram of boxes and arrows,
-// not a table.
 function arrowDiagrams(g, pageArea) {
   const out = [];
   for (const { bbox: [x0, y0, x1, y1] } of ruledRegions(g)) {
     const heads = g.fills.filter((f) => f[2] - f[0] >= 2.5 && f[2] - f[0] < 9 && f[3] - f[1] >= 2.5 && f[3] - f[1] < 9 &&
-      x0 - 2 <= f[0] && f[2] <= x1 + 2 && y0 - 2 <= f[1] && f[3] <= y1 + 2); // a head, not a flat mark
+      x0 - 2 <= f[0] && f[2] <= x1 + 2 && y0 - 2 <= f[1] && f[3] <= y1 + 2);
     if (heads.length >= 2 && (x1 - x0) * (y1 - y0) < pageArea * 0.3) out.push([x0, y0, x1, y1]);
   }
   return out;
 }
-// A plot drawn on two axes and nothing around it: a long vertical axis with three or more tick
-// marks on it, a horizontal axis at its foot, and marks between them (bars, boxes, points).
-// The left border of a table has its rows running off it, not ticks.
 function axisPlots(g) {
   const H = mergeRules(g.hrules), V = mergeRules(g.vrules);
   if (V.length > 300 || H.length > 300) return [];
@@ -1306,13 +1170,10 @@ function axisPlots(g) {
     const closed = V.some(([x, y0, y1]) => Math.abs(x - hx1) <= 3 && y1 - y0 >= (vy1 - vy0) * 0.8);
     const marks = [...g.fills, ...g.ink].filter((b) => inside(b, box, 1)).length +
       H.filter((h) => h[2] - h[1] > 14 && vx + 3 < h[1] && h[2] <= hx1 + 1 && vy0 <= h[0] && h[0] < hy - 3).length;
-    if (!closed && marks >= 3) out.push([vx - 30, vy0, hx1, hy]); // (with the tick values on its left)
+    if (!closed && marks >= 3) out.push([vx - 30, vy0, hx1, hy]);
   }
   return out;
 }
-// Small circles and squares joined by lines: a pedigree chart, a family tree, a graph of
-// nodes. Found by linking the nodes (closed shapes of one size, 8-30 pt) through the lines
-// touching them. A grid of table cells has no square of its own: its rules run along rows.
 function nodeDiagrams(g, pageArea) {
   const H = mergeRules(g.hrules), V = mergeRules(g.vrules);
   if (V.length > 400 || H.length > 400) return [];
@@ -1345,7 +1206,7 @@ function nodeDiagrams(g, pageArea) {
   const touch = (a, b, gap = 2.5) => a[0] <= b[2] + gap && b[0] <= a[2] + gap && a[1] <= b[3] + gap && b[1] <= a[3] + gap;
   const linked = links.filter((l) => nodes.some((n) => touch(l, n)));
   let rest = links.filter((l) => !linked.includes(l));
-  while (rest.length) { // a line joined to the nodes through other lines (the sibship line)
+  while (rest.length) {
     const more = rest.filter((l) => linked.some((k) => touch(l, k)));
     if (!more.length) break;
     linked.push(...more);
@@ -1359,25 +1220,19 @@ function nodeDiagrams(g, pageArea) {
   }
   return out;
 }
-// Filled shapes with no text on them, of one size and set side by side: the bars of a
-// schematic (hours of light and dark, chromosomes with their bands). A shaded table cell holds
-// its text; a lone coloured box is decoration.
 function schematicBars(g, spans, pageArea) {
   const centres = spans.map((s) => [(s.x0 + s.x1) / 2, (s.y0 + s.y1) / 2]);
   const empty = (g.fills || []).filter((f) => Math.min(f[2] - f[0], f[3] - f[1]) >= 2 &&
     !centres.some(([x, y]) => f[0] <= x && x <= f[2] && f[1] <= y && y <= f[3]));
   if (empty.length < 3 || empty.length > 400) return [];
-  // (bars are long: the squares and circles of a pedigree are its own kind of drawing)
   const long = (b) => Math.max(b[2] - b[0], b[3] - b[1]) >= 2.5 * Math.min(b[2] - b[0], b[3] - b[1]);
   const alike = (a, b) => [[a[2] - a[0], b[2] - b[0]], [a[3] - a[1], b[3] - b[1]]].every(([p, q]) => Math.abs(p - q) <= Math.max(p, q) * 0.15);
   const units = clusterBoxes(empty, 3).map((u) => [...u]);
   const out = [];
-  // One shape made of like pieces stacked together ("I" to "IV": four bars of a day).
   for (const u of units) {
     const parts = empty.filter((f) => inside(f, u, 0.5));
     if (parts.length >= 3 && parts.some((f) => long(f) && parts.filter((o) => alike(f, o)).length >= 3) && area(u) >= 1500) out.push(u);
   }
-  // Like shapes in a row or a grid (the eight chromosomes of a cross).
   const taken = units.filter((u) => !out.includes(u));
   for (const u of taken) {
     if (out.some((o) => inside(u, o, 1))) continue;
@@ -1391,8 +1246,6 @@ function schematicBars(g, spans, pageArea) {
   return clusterBoxes(out, 2).map((b) => [...b]);
 }
 
-// Drawings each too small to be a figure, joined by lines into one (the animals of a
-// pedigree, the boxes of a tree): the lines and what they join.
 function joinedDrawings(g, width, height) {
   const page = width * height;
   const small = clusterBoxes(g.ink, 6).filter((c) => area(c) >= page * 0.002 && area(c) <= page * 0.01);
@@ -1440,9 +1293,6 @@ function withoutRulesIn(g, boxes) {
     vrules: g.vrules.filter((v) => free([v[0], v[1], v[0], v[2]])),
   };
 }
-// Labels of a chart (tick values, axis titles, legend rows): no bigger than the body text and
-// not bold; beside the plot only short texts (never a line of the neighbouring column).
-// The source of a figure ("(Adaptado de …," / "jul. 2021.)"): text under the picture, not in it.
 const SOURCE_START = /^\(\s*(?:Adaptado|Fonte|Dispon[íi]vel|Extra[íi]do|Retirado|Texto|Imagens?|Mapa|Gr[áa]fico)(?![\p{L}\p{N}_])/iu;
 function sourceLine(s, spans) {
   const t = s.text.trim();
@@ -1451,19 +1301,16 @@ function sourceLine(s, spans) {
   return spans.some((u) => u !== s && SOURCE_START.test(u.text.trim()) && s.y0 - u.y1 >= -s.height * 0.3 &&
     s.y0 - u.y1 < s.height * 0.8 && u.x0 < s.x1 && s.x0 < u.x1);
 }
-// The question's last line, right over its options: it leads to them, it is no label.
 function promptLine(s, spans) {
   return spans.some((u) => u !== s && u.y0 - s.y1 >= 0 && u.y0 - s.y1 < s.height * 1.5 && Math.abs(u.x0 - s.x0) < 3 &&
     /^\(?[a-eA-E]\)\s/.test(u.text.trim()));
 }
-// The short last line of a sentence started on the line above: prose, not a label.
 function runsOn(s, spans, taken) {
   return spans.some((t) => t !== s && !taken.includes(t) && s.y0 - t.y1 >= 0 && s.y0 - t.y1 < s.height * 0.8 &&
     Math.abs(t.x0 - s.x0) < 3 && t.width > s.width && t.text.split(/\s+/).filter(Boolean).length >= 6);
 }
 function labelOf(s, box, body) {
   const t = s.text.trim();
-  // (A bold roman numeral right beside it names one of its rows: "I" to "IV".)
   const rowName = s.bold && /^[IVX]{1,4}$/.test(t) && s.x1 <= box[0] + 2 && box[0] - s.x1 < 8;
   if (!t || (s.bold && !rowName) || s.size > body * (rowName ? 1.5 : 1.05)) return false;
   if (CAPTION.test(t) || listStart(t)) return false;
@@ -1471,7 +1318,7 @@ function labelOf(s, box, body) {
   const m = Math.max(s.size * 3.5, 18);
   if (!inside([s.x0, s.y0, s.x1, s.y1], [box[0] - m, box[1] - m, box[2] + m, box[3] + m])) return false;
   const beside = s.x1 <= box[0] + 2 || s.x0 >= box[2] - 2;
-  if (s.x1 <= box[0] + 2 && /^[A-E]$/.test(t)) return false; // the letter of the option the figure is
+  if (s.x1 <= box[0] + 2 && /^[A-E]$/.test(t)) return false;
   if (beside) return t.length <= 12 || s.height > s.width;
   return t.length <= 60 && t.split(/\s+/).length <= 8 && s.width <= (box[2] - box[0]) * 1.1;
 }
@@ -1487,10 +1334,8 @@ function detectFigures(g, spans, tables, width, height, charts, body = 10) {
     if (tables.some((t) => inside(box, t.bbox, 3))) continue;
     const isRaster = raster.some((r) => inside(r, box, 2) && inside(box, r, 2));
     let ins = remaining.filter((s) => inside([s.x0, s.y0, s.x1, s.y1], box, 2) && !sourceLine(s, remaining));
-    // (Words: the letters of a structural formula or a diagram, "H C O", are not prose.)
     const words = sum(ins.map((s) => (s.text.match(/[^\P{L}]{3,}/gu) || []).length));
     const textArea = sum(ins.map((s) => s.width * s.height));
-    // (Running text fills the width; the many short labels of an infographic do not.)
     const running = sum(ins.filter((s) => s.width >= (box[2] - box[0]) * 0.6).map((s) => (s.text.match(/[^\P{L}]{3,}/gu) || []).length));
     const prose = (words > 40 && running > 25) || textArea > area(box) * 0.35;
     const fullPage = area(box) > width * height * 0.85;
@@ -1498,8 +1343,7 @@ function detectFigures(g, spans, tables, width, height, charts, body = 10) {
       if (!isRaster) continue;
       ins = [];
     } else if (!isRaster) {
-      // Tick values and axis titles sit just outside the plot area: take them in.
-      for (let pass = 0; pass < 3; pass++) // axis title, then the legend rows under it
+      for (let pass = 0; pass < 3; pass++)
         for (const s of remaining) {
           if (ins.includes(s) || !labelOf(s, box, body) || runsOn(s, remaining, ins) || sourceLine(s, remaining) || promptLine(s, remaining)) continue;
           {
@@ -1515,7 +1359,6 @@ function detectFigures(g, spans, tables, width, height, charts, body = 10) {
   return [figures, remaining];
 }
 
-// ---------------------------------------------------------------- lines & paragraphs
 class Line {
   constructor(spans) {
     this.spans = spans;
@@ -1523,10 +1366,8 @@ class Line {
     this.y0 = Math.min(...spans.map((s) => s.y0));
     this.x1 = Math.max(...spans.map((s) => s.x1));
     this.y1 = Math.max(...spans.map((s) => s.y1));
-    // (A span that starts with a comma follows an inline icon: "Wu [iD], Fellow".)
     this.text = spans.map((s) => s.text.trim()).filter(Boolean).join(" ").replaceAll(" ,", ",");
     this.size = spans.reduce((a, b) => (b.chars.length > a.chars.length ? b : a)).size;
-    // By glyph: a line with a few words in bold is not a bold line.
     const all = spans.flatMap((s) => s.chars.map((c) => s.fonts[c.font].bold));
     this.bold = all.filter(Boolean).length >= all.length * 0.9;
     const slanted = spans.flatMap((s) => s.chars.map((c) => s.fonts[c.font].italic));
@@ -1554,7 +1395,6 @@ function listStart(text) {
   const m = ENUM.exec(t);
   return m ? m[0] : null;
 }
-// A word and what it stands for, nothing else: "8 = Eight", "Size = 64".
 function namedValue(text) {
   const pair = /^(\S+)\s*=\s*(\S+)$/.exec(text.trim());
   return !!pair && [pair[1], pair[2]].some((s) => /^\p{L}{4,}$/u.test(s.replace(/[-–]/g, "")));
@@ -1563,14 +1403,11 @@ function formulaLike(line) {
   const text = line.text;
   const compact = text.replace(/ /g, "");
   if (!compact || compact.length > 160 || !/[\p{L}\p{N}]/u.test(compact)) return false;
-  if (LABEL.test(text.trimStart())) return false; // "Dados: massas molares (g·mol⁻¹) H = 1, C = 12": a sentence with values
+  if (LABEL.test(text.trimStart())) return false;
   const tokens = text.split(/\s+/);
   const words = tokens.filter((w) => w.length > 3 && /^\p{L}+$/u.test(w));
   if (words.length >= 5) return false;
-  // "Se f(x) = ax² + bx + c é tal que f(2) = 8, então": a sentence around its math. Three plain
-  // lower-case words say so; names of functions and operators are not words.
   const plain = tokens.filter((w) => [...w].length > 1 && /^\p{L}+$/u.test(w) && w === w.toLowerCase() && w !== w.toUpperCase());
-  // (Not a numbered equation: "δ = ∑ ηᵢ · sgn(∇L)ᵢ for the L∞ norm (14)".)
   const numbered = EQ_NUMBER.test(line.spans[line.spans.length - 1].text.trim());
   if (!numbered && plain.filter((w) => !MATH_WORDS.has(w)).length >= 3) return false;
   const score = mathScore(text);
@@ -1579,23 +1416,17 @@ function formulaLike(line) {
 }
 const RELATIONS = new Set("=→⇒⇔←↔⇌≤≥<>≈≡∼");
 const LEADING_OPERATORS = new Set("=+-−–×·÷→⇒⇔≤≥<>≈≡∼,");
-// Two formula lines, one under the other: the second is an equation of its own (the next
-// reaction, the next given value) when both state something and it does not pick up where the
-// first stopped — no operator at the break. Limits under a sum are smaller type.
 function newEquation(prev, ln, size) {
   const first = [...prev.text.trim()], second = [...ln.text.trim()];
   if (Math.abs(ln.size - prev.size) > size * 0.15) return false;
   if (!first.some((c) => RELATIONS.has(c)) || !second.some((c) => RELATIONS.has(c))) return false;
   return !LEADING_OPERATORS.has(second[0]) && !LEADING_OPERATORS.has(first[first.length - 1]);
 }
-const NEWLINE = "\n"; // a line break the author made on purpose, kept inside a paragraph
-// A break is intentional when the next line's first word would have fitted on this one.
+const NEWLINE = "\n";
 const hardBreak = (prev, nxt, edges) =>
   (edges.get(prev) ?? prev.x1) - prev.x1 > nxt.firstWordWidth() + Math.max(prev.size, 4) * 0.6;
-// Right edge of each line's text column: the furthest any line reaching over it goes.
 function rightEdges(lines) {
   const out = new Map();
-  // Where columns start: an x that three or more lines begin at.
   const starts = new Map();
   for (const ln of lines) { const k = Math.round(ln.x0 / 2); starts.set(k, (starts.get(k) || 0) + 1); }
   const colStarts = [...starts].filter(([, n]) => n >= 3).map(([k]) => k * 2);
@@ -1604,15 +1435,12 @@ function rightEdges(lines) {
     let edge = a.x1;
     const beside = colStarts.filter((x) => x >= a.x1 - 1);
     for (const b of lines) {
-      // A centred title over two columns starts well right of a left-column line.
       if (Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0) > (a.x1 - a.x0) * 0.5 && b.x0 <= a.x0 + size * 3) edge = Math.max(edge, b.x1);
-      else if (b.x0 >= a.x1 - 1 && Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0) > (a.y1 - a.y0) * 0.5) beside.push(b.x0); // next column, same row
+      else if (b.x0 >= a.x1 - 1 && Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0) > (a.y1 - a.y0) * 0.5) beside.push(b.x0);
     }
     if (beside.length) edge = Math.min(edge, Math.max(a.x1, Math.min(...beside) - size));
     out.set(a, edge);
   }
-  // A line that ends exactly where the line above or below does is a full line of a
-  // justified block (an abstract set narrower than the body text): it wrapped.
   lines.forEach((a, i) => {
     for (const b of [lines[i - 1], lines[i + 1]]) {
       if (!b || Math.abs(b.x1 - a.x1) > 1.5) continue;
@@ -1636,15 +1464,12 @@ function joinLines(lines, edges = new Map()) {
   }
   return text;
 }
-// Gap between two lines of the same text (overlapping, same size), else null.
 function lineGap(a, b) {
   const size = Math.max(a.size, 4);
   const gap = b.y0 - a.y1;
   const overlap = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0);
   return overlap > 0 && Math.abs(a.size - b.size) <= size * 0.15 && gap > -size * 0.5 && gap < size * 2.5 ? gap : null;
 }
-// A line break inside a paragraph: a small gap, or one equal to the neighbouring lines'
-// spacing (1.5- and double-spaced documents).
 function sameLeading(gap, size, group, lines, idx) {
   if (gap <= -size * 0.5) return false;
   if (gap <= size * PARA_GAP_EM) return true;
@@ -1654,12 +1479,10 @@ function sameLeading(gap, size, group, lines, idx) {
   if (idx + 1 < lines.length) near.push(lineGap(lines[idx], lines[idx + 1]));
   return near.some((g) => g !== null && Math.abs(g - gap) <= Math.max(1.5, gap * 0.2));
 }
-// Inline formatting (bold / italic / super- and subscript runs), joined like joinLines.
 function runsOf(group, edges) {
   const runs = [];
   const add = (text, bold, italic, script, latex = null) => {
     const last = runs[runs.length - 1];
-    // (A stacked fraction stays a run of its own: it carries its LaTeX.)
     if (!latex && last && !last.latex && ((last.bold === bold && last.italic === italic && last.script === script) || !text.trim())) last.text += text;
     else runs.push(latex ? { text, bold, italic, script, latex } : { text, bold, italic, script });
   };
@@ -1675,7 +1498,7 @@ function runsOf(group, edges) {
       if (k && runs.length && !span.text.trimStart().startsWith(",")) runs[runs.length - 1].text += " ";
       const fonts = span.fonts;
       let piece = [];
-      let prior = null; // the glyph before this piece, on the same span
+      let prior = null;
       const flushPiece = () => {
         if (!piece.length) return;
         const f = fonts[piece[0].font];
@@ -1688,11 +1511,10 @@ function runsOf(group, edges) {
           const text = (i === 0 ? lead : "") + raw;
           const script = kind === "n" ? null : kind === "sup" ? "super" : "sub";
           let at = 0;
-          // "1⁄4" drawn stacked: "1/4" as text, \frac{1}{4} as LaTeX.
           if (kind === "n") for (const m of text.matchAll(FRACTION_RE)) {
             if (m.index > at) {
               let before = text.slice(at, m.index);
-              if (m[0].startsWith(FRACTION_START) && /[\p{L}\d]$/u.test(before)) before += " "; // a mixed number
+              if (m[0].startsWith(FRACTION_START) && /[\p{L}\d]$/u.test(before)) before += " ";
               add(plainMath(before), !!f.bold, !!f.italic, null);
             }
             let frac = plainMath(m[0]);
@@ -1707,7 +1529,6 @@ function runsOf(group, edges) {
       for (const ch of span.chars) {
         if (piece.length) {
           const a = fonts[piece[0].font], b = fonts[ch.font];
-          // (a stacked fraction is one piece, however its glyphs are set: "√5 x²⁄5")
           const inFraction = piece.filter((c) => c.c === FRACTION_START).length > piece.filter((c) => c.c === FRACTION_END).length;
           if (!inFraction && (!!a.bold !== !!b.bold || !!a.italic !== !!b.italic)) flushPiece();
         }
@@ -1736,16 +1557,11 @@ function stripPrefix(runs, prefix) {
   if (out.length) out[0].text = out[0].text.trimStart();
   return out;
 }
-// "ABCDEF+TimesNewRomanPS-BoldMT" -> "Times New Roman": what Word calls the font.
 function family(name) {
   let base = name.split("+").pop().split(/[-,]/)[0].replace(/(PSMT|PS|MT)$/, "");
   base = base.replace(/(Bold|Italic|Oblique|Regular|Semibold|SemiBold|Black|Light|Medium|Book)+$/, "");
   return base.replace(/([a-z])([A-Z])/g, "$1 $2").trim() || name;
 }
-// The options of a question when their letters carry no punctuation ("A filtração.", "B
-// catação."…): exam booklets draw the letter inside a circle. A line opening with a bare "A" is
-// usually the article, so only a run counts: lines flush with each other that open with A, B,
-// C… in order, each a few lines at most after the one before. Returns Map(line → letter).
 const BARE_LETTER = /^([A-Ea-e])\s+\S/;
 function letteredOptions(lines) {
   const found = new Map();
@@ -1757,7 +1573,7 @@ function letteredOptions(lines) {
     for (const [j, nxt] of starts.slice(k + 1)) {
       const expected = String.fromCharCode(run[run.length - 1][1].charCodeAt(0) + 1);
       if (j - last > 6) break;
-      if (run.length === 1 && nxt === letter && Math.abs(lines[j].x0 - x0) <= size * 0.3) { run = [[j, nxt]]; last = j; continue; } // "A medida da área… é" then "A 4,18.": the later A
+      if (run.length === 1 && nxt === letter && Math.abs(lines[j].x0 - x0) <= size * 0.3) { run = [[j, nxt]]; last = j; continue; }
       if (nxt === expected && Math.abs(lines[j].x0 - x0) <= size * 0.3) {
         run.push([j, nxt]);
         last = j;
@@ -1809,7 +1625,6 @@ function linesToBlocks(lines) {
     const glyphFonts = group.flatMap((l) => l.spans.flatMap((s) => s.chars.map((c) => [s.fonts[c.font], c.pt])));
     const pts = glyphFonts.map(([, pt]) => pt).filter(Boolean);
     if (pts.length) b.pt = Math.round(median(pts) * 10) / 10;
-    // Letter spacing of a "T Í T U L O": the usual gap between letters of the same word.
     const gaps = group.flatMap((l) => l.spans.flatMap((s) => s.chars.slice(1).filter((c) => !c.space).map((c) => c.x0 - s.chars[s.chars.indexOf(c) - 1].x1)));
     if (gaps.length >= 4 && median(gaps) > size * 0.08) b.tracking = Math.round(median(gaps) * 10) / 10;
     const names = new Map();
@@ -1827,8 +1642,6 @@ function linesToBlocks(lines) {
     if (!text.trim()) return;
     let thisKind = "paragraph";
     if (ln.mono && text.length > 1) thisKind = "code";
-    // Before the formula test: the options of a question ("a) 1,0·10⁶") are items, one per
-    // line, however much math they hold — as formulas they would run together.
     else if (listStart(text) || options.has(ln)) thisKind = "list_item";
     else if (formulaLike(ln)) thisKind = "formula";
     if (group.length) {
@@ -1842,15 +1655,11 @@ function linesToBlocks(lines) {
       else if (kind === "formula") cont = thisKind === "formula" && gap <= size * 0.9 && !newEquation(prev, ln, size);
       else if (["list_item", "formula", "code"].includes(thisKind)) cont = false;
       else if (kind === "list_item") {
-        // Wrapped item text: indented under the text, or flush with the marker right after a full line.
         const edge = edges.get(prev) ?? Math.max(...group.map((g) => g.x1));
         const wrapped = ln.x0 >= group[0].x0 - 2 && prev.x1 >= edge - size * 2;
-        // Nor is it further below the item than the items are from each other: the line
-        // after the last option, one per line, is the text that follows them.
         const afterItem = group.length === 1 && idx >= 2 && lines[idx - 1] === prev && blocks.length && blocks[blocks.length - 1].type === "list_item";
         const above = afterItem ? lineGap(lines[idx - 2], prev) : null;
         const apart = above !== null && gap > size * PARA_GAP_EM && gap - above > Math.max(1.5, gap * 0.2);
-        // ("A. Related Work" in italics, then its paragraph in upright type: two blocks.)
         cont = cont && (ln.x0 >= group[0].x0 + size * 0.3 || wrapped) && !apart && !hardBreak(prev, ln, edges) && !(group[0].italic && !ln.italic);
       }
       else {
@@ -1866,11 +1675,9 @@ function linesToBlocks(lines) {
   flush();
   return blocks;
 }
-// Alignment, indents and line spacing of each text block against the page's text area.
 function layoutFormat(page) {
   const text = page.blocks.filter((b) => b.line_boxes && !FURNITURE.has(b.type));
   if (!text.length) return;
-  // Against the block's own column. (A grid of pictures has gaps that are not gutters.)
   const cols = columns(page.blocks.filter((b) => b.bbox && !FURNITURE.has(b.type) && b.type !== "figure").map((b) => b.bbox));
   for (const b of text) {
     const [left, right] = areaOf(b.bbox, cols);
@@ -1902,8 +1709,6 @@ function newBlock(type, bbox, extra = {}) {
   return { id: "", type, order: 0, bbox: bbox ? bbox.map((v) => Math.round(v * 100) / 100) : null, text: "", ...extra };
 }
 
-// ---------------------------------------------------------------- pdf.js readers
-// By font name. URW's "Medi" is its bold cut; Computer Modern has cmbx (bold) and cmti (italic).
 const BOLD_NAME = /bold|black|heavy|semibold|demi|medi(ital)?$|^cmbx|^cmb\d/;
 const ITALIC_NAME = /italic|oblique|ital$|^cmti|^cmsl/;
 const IDENTITY = [1, 0, 0, 1, 0, 0];
@@ -1917,7 +1722,7 @@ async function fontInfo(page, fontName, style) {
       const f = page.commonObjs.get(fontName);
       name = f?.name || f?.loadedName || name;
     }
-  } catch { /* font not resolved: use the family */ }
+  } catch {  }
   const low = name.toLowerCase().split("+").pop();
   return {
     name,
@@ -1928,15 +1733,6 @@ async function fontInfo(page, fontName, style) {
   };
 }
 
-// Every glyph from the operator list, run through the PDF text state machine: exact
-// position (not spread evenly over a text item), real font size, and fill colour — so white
-// text on white paper can be told apart from what the reader sees. Mirrors read_chars() in
-// layout.py, which gets the same from PDFium.
-// `tex`: the PDF was written by TeX, so raw codes of its math fonts can be decoded.
-// Ascent and descent of a font, as fractions of the em. pdf.js takes them from the font file; a
-// font the PDF does not embed gets its bounding box instead (Arial: 1.04 / −0.325), so the same
-// 9.8 pt line reads 13.3 pt tall in "ArialMT" and 10.9 pt in an embedded "OQDPMQ+ArialMT" — and
-// a paragraph set in both would break where they meet. The standard faces have known metrics.
 const STANDARD_METRICS = [[/arial|helvetica|liberationsans|arimo/i, [0.905, -0.212]], [/times|liberationserif|tinos/i, [0.891, -0.216]], [/courier|liberationmono|cousine/i, [0.833, -0.3]]];
 function lineMetrics(f) {
   if (f?.missingFile) for (const [re, m] of STANDARD_METRICS) if (re.test(f.name || "")) return m;
@@ -1952,13 +1748,13 @@ function readGlyphs(page, viewport, ops, tex = false) {
   const stack = [];
   let tm = IDENTITY.slice(), tlm = IDENTITY.slice();
   let space = 0, newline = false;
-  let negate = false; // TeX's "not" slash was seen: it strikes the next glyph ("=" -> "≠")
+  let negate = false;
 
   const font = () => {
     let fi = fontIndex.get(st.key);
     if (fi === undefined) {
       let f = null;
-      try { if (page.commonObjs.has(st.key)) f = page.commonObjs.get(st.key); } catch { /* unresolved */ }
+      try { if (page.commonObjs.has(st.key)) f = page.commonObjs.get(st.key); } catch {  }
       const name = f?.name || st.key || "";
       const low = name.toLowerCase().split("+").pop();
       fi = fonts.length;
@@ -1986,9 +1782,8 @@ function readGlyphs(page, viewport, ops, tex = false) {
     const [asc, desc] = lineMetrics(f);
     const white = Math.min(...st.fill) >= 250 && (st.mode === 0 || st.mode === 4);
     for (const it of items) {
-      if (typeof it === "number") { // TJ spacing, thousandths of an em
+      if (typeof it === "number") {
         tm = mul(tm, [1, 0, 0, 1, (-it / 1000) * st.size * st.hs, 0]);
-        // TeX sets no space glyphs: a word gap is a jump of the pen (kerning is far smaller).
         if (it < -120 && !space) space = 1;
         continue;
       }
@@ -1997,29 +1792,22 @@ function readGlyphs(page, viewport, ops, tex = false) {
       const w0 = (it.width || 0) * fm[0];
       const trm = mul(ctm, mul(tm, [st.size * st.hs, 0, 0, st.size, 0, st.rise]));
       let uni = it.unicode || "";
-      // A math glyph pdf.js could not name comes through as its own code: recover the
-      // symbol from the glyph's PostScript name, or from TeX's font encoding.
       const cp = uni.codePointAt(0) ?? -1;
       let symbol = texGlyph(f?.differences?.[it.originalCharCode]);
       if (symbol === undefined && tex && fonts[fi].tex && uni.length === 1 && cp === it.originalCharCode) symbol = texChar(cp, fonts[fi].tex);
       let unmapped = false;
-      if (symbol === undefined && cp >= 0 && cp < 32 && cp !== 9 && cp !== 10 && cp !== 13 && uni.length === 1) { symbol = ""; unmapped = cp !== 2; } // no Unicode value
+      if (symbol === undefined && cp >= 0 && cp < 32 && cp !== 9 && cp !== 10 && cp !== 13 && uni.length === 1) { symbol = ""; unmapped = cp !== 2; }
       if (symbol === NOT) { negate = true; symbol = ""; }
       else if (symbol) { uni = negate ? NEGATED[symbol] || symbol : symbol; negate = false; }
       else if (symbol === undefined && negate && uni.trim()) { uni = NEGATED[uni] || uni; negate = false; }
       if (uni === "¬" && st.size < 2) {
-        // The layout program's hidden paragraph mark between words: set at 1 pt (Tf), scaled up by
-        // the text matrix, and drawn with no ink — a word space.
         space = Math.max(space, 1);
       } else if (symbol === "" && unmapped) {
-        // A sign with no Unicode value (Word's SymbolMT subsets: +, ×, =, pieces of tall
-        // brackets): kept as a placeholder, read later from its drawn ink (readUnmapped).
         const pts = [apply(trm, 0, desc), apply(trm, w0, desc), apply(trm, 0, asc), apply(trm, w0, asc)];
         const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
         const ch = { c: "\u0000", x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys), font: fi, space, newline, white, unmapped: `${st.key}:${cp}` };
         if (ch.y1 - ch.y0 > 0.1 && ch.x1 - ch.x0 > 0.05) { chars.push(ch); space = 0; newline = false; }
       } else if (symbol === "") {
-        // wide accents, pieces of horizontal braces: they only draw
       } else if (!symbol && (it.isSpace || !uni.trim())) {
         space = 2;
       } else {
@@ -2082,9 +1870,6 @@ function readGlyphs(page, viewport, ops, tex = false) {
   return { chars: withoutParagraphMarks(chars), rotated, fonts };
 }
 
-// White text on white paper is invisible: generators use it to align things. White on a
-// coloured cell or an image is real text. (Unlike PDFium, pdf.js keeps glyphs that overlap,
-// so dropping the white ones never removes a visible one.)
 function visibleOnly(list, g) {
   const under = [...g.fills, ...g.images];
   return list.filter((c) => !c.white || under.some((b) => b[0] <= (c.x0 + c.x1) / 2 && (c.x0 + c.x1) / 2 <= b[2] && b[1] <= (c.y0 + c.y1) / 2 && (c.y0 + c.y1) / 2 <= b[3]));
@@ -2096,7 +1881,7 @@ async function readChars(page, viewport, textContent) {
   const fontIndex = new Map();
   const chars = [], rotated = [];
   let newline = false;
-  let space = 0; // 0 none, 1 inserted by pdf.js (whitespace-only item), 2 inside the PDF's own text
+  let space = 0;
   for (const it of textContent.items) {
     if (!("str" in it)) continue;
     if (!it.str.trim()) {
@@ -2116,13 +1901,10 @@ async function readChars(page, viewport, textContent) {
     const isRotated = Math.abs(tx[1]) > Math.abs(tx[0]) * 0.2;
     const st = textContent.styles[it.fontName] || {};
     const asc = st.ascent || 0.8, desc = st.descent || -0.2;
-    // Glyph boxes follow the text's own axes, so rotated text (the arXiv side stamp, axis
-    // titles) gets a tall narrow box instead of a horizontal one across the page.
     const along = Math.hypot(tx[0], tx[1]) || 1;
-    const ux = tx[0] / along, uy = tx[1] / along; // reading direction (device space)
-    const vx = tx[2] / fh, vy = tx[3] / fh; // "up" for the glyphs
+    const ux = tx[0] / along, uy = tx[1] / along;
+    const vx = tx[2] / fh, vy = tx[3] / fh;
     const glyphs = [...it.str];
-    // TeX accents: pdf.js turns the pen's step back after "˜" into a fake space ("˜ o e").
     if (glyphs.length > 2 && SPACING_ACCENTS[glyphs[0]] && glyphs[1] === " ") glyphs.splice(1, 1);
     const w = it.width * viewport.scale;
     const n = glyphs.length;
@@ -2146,9 +1928,6 @@ async function readChars(page, viewport, textContent) {
   return { chars: withoutParagraphMarks(chars), rotated, fonts };
 }
 
-// "¬" set right after a word at the end of a line or paragraph ("respostas.¬¬") is the layout
-// program's hidden paragraph mark, exported with the text and not printed. The negation of
-// logic ("¬p") has its operand right after it, and stays.
 function withoutParagraphMarks(chars) {
   const out = [];
   chars.forEach((c, i) => {
@@ -2171,11 +1950,7 @@ async function readGraphics(page, viewport, width, height, ops) {
   let ctm = viewport.transform.slice();
   const stack = [];
   let pending = null;
-  // The clipping area (device space): a map's coastline cut at its frame does not run on
-  // over the text below it.
   let clip = null, clipNext = false;
-  // Line width in page units: a stroke paints that much ink across its path, and a band drawn
-  // as one thick stroke (the grey bar behind "QUESTÃO 46") is a box, as PDFium bounds it.
   let lineWidth = 1;
   const clipped = (b) => clip ? [Math.max(b[0], clip[0]), Math.max(b[1], clip[1]), Math.min(b[2], clip[2]), Math.min(b[3], clip[3])] : b;
 
@@ -2187,7 +1962,6 @@ async function readGraphics(page, viewport, width, height, ops) {
   const addBoxRules = (b) => {
     const [x0, y0, x1, y1] = b;
     const w = x1 - x0, h = y1 - y0;
-    // Thick rules (Word borders, a 0.5 mm booktabs toprule) are flat bars, not boxes.
     if ((w <= RULE_MAX && h > 3) || (w <= 4.5 && h > w * 6)) g.vrules.push([(x0 + x1) / 2, y0, y1]);
     else if ((h <= RULE_MAX && w > 3) || (h <= 4.5 && w > h * 6)) g.hrules.push([(y0 + y1) / 2, x0, x1]);
     else if (w * h < pageArea * 0.6) {
@@ -2196,22 +1970,20 @@ async function readGraphics(page, viewport, width, height, ops) {
     }
   };
   const paint = (path, fill, stroke) => {
-    if (path && clipNext) { // "W n": this path only sets the clip
+    if (path && clipNext) {
       clip = clipped(path.box);
       clipNext = false;
     }
     if (!path || (!fill && !stroke)) return;
     if (clip) {
-      // (A stroke paints half its width on each side of the path: a hairline set on the clip's
-      // edge is still on the page, as PDFium bounds it.)
       const half = stroke ? lineWidth / 2 : 0;
       const [a, b, c, d] = path.box;
       const box = clipped([a - half, b - half, c + half, d + half]);
-      if (box[2] < box[0] || box[3] < box[1]) return; // clipped away
+      if (box[2] < box[0] || box[3] < box[1]) return;
       path = { ...path, box: [Math.max(box[0], a), Math.max(box[1], b), Math.min(box[2], c), Math.min(box[3], d)] };
     }
     if (fill && !stroke && path.white) return;
-    if (fill && !path.white) g.fills.push(path.box); // coloured area: white text on it is real
+    if (fill && !path.white) g.fills.push(path.box);
     const { box, segs, curves, rects } = path;
     if (box[2] < -5 || box[3] < -5 || box[0] > width + 5 || box[1] > height + 5) return;
     const w = box[2] - box[0], h = box[3] - box[1];
@@ -2268,11 +2040,10 @@ async function readGraphics(page, viewport, width, height, ops) {
             const [ax, ay] = apply(ctm, cx, cy), [bx, by] = apply(ctm, nx, ny);
             if (Math.abs(ay - by) <= 0.5 && Math.abs(ax - bx) > 3) segs.push(["h", (ay + by) / 2, Math.min(ax, bx), Math.max(ax, bx)]);
             else if (Math.abs(ax - bx) <= 0.5 && Math.abs(ay - by) > 3) segs.push(["v", (ax + bx) / 2, Math.min(ay, by), Math.max(ay, by)]);
-            else curves++; // diagonal: vector art
+            else curves++;
             pts.push([bx, by]);
             [cx, cy] = [nx, ny];
           } else if (op === O.curveTo) {
-            // (The box takes in the control points too, as PDFium bounds a path.)
             curves++; pts.push(apply(ctm, coords[k], coords[k + 1]), apply(ctm, coords[k + 2], coords[k + 3]));
             [cx, cy] = [coords[k + 4], coords[k + 5]]; k += 6; pts.push(apply(ctm, cx, cy));
           } else if (op === O.curveTo2 || op === O.curveTo3) {
@@ -2293,7 +2064,7 @@ async function readGraphics(page, viewport, width, height, ops) {
       case O.endPath: if (clipNext) paint(pending, false, false); pending = null; break;
       case O.paintImageXObject: case O.paintInlineImageXObject: case O.paintImageMaskXObject:
       case O.paintImageXObjectRepeat: case O.paintSolidColorImageMask: {
-        const b = clipped(toPage(ctm, 0, 0, 1, 1)); // a photo cropped by its frame
+        const b = clipped(toPage(ctm, 0, 0, 1, 1));
         if (b[2] - b[0] >= 8 && b[3] - b[1] >= 8) g.images.push(b);
         break;
       }
@@ -2303,20 +2074,15 @@ async function readGraphics(page, viewport, width, height, ops) {
   return g;
 }
 
-// ---------------------------------------------------------------- page & document
 async function analyzePage(pdf, number, opts) {
   const page = await pdf.getPage(number);
   const viewport = page.getViewport({ scale: 1, rotation: 0 });
   const width = viewport.width, height = viewport.height;
-  // With image crops on, the page has to be drawn anyway: it is drawn first and the operator
-  // list pdf.js built for that is read, instead of having the page interpreted (and its
-  // images decoded) a second time.
   const drawn = opts.images && typeof document !== "undefined" ? await drawPage(page, opts.imageScale || 2) : null;
-  const ops = drawn?.ops || (await page.getOperatorList()); // also resolves the fonts
+  const ops = drawn?.ops || (await page.getOperatorList());
   const g = await readGraphics(page, viewport, width, height, ops);
   let { chars, rotated, fonts } = readGlyphs(page, viewport, ops, opts.tex);
   if (!chars.length && !rotated.length) {
-    // No glyphs in the operator list (unusual fonts): fall back to pdf.js text items.
     ({ chars, rotated, fonts } = await readChars(page, viewport, await page.getTextContent()));
   }
   chars = await readUnmapped(page, readable(chars, width, height));
@@ -2331,7 +2097,6 @@ async function analyzePage(pdf, number, opts) {
   let body = 10, bestN = 0;
   for (const [k, n] of sizes) if (n > bestN) [body, bestN] = [k, n];
 
-  // Charts first: their axes, ticks and legend frame are rules that must not form a table.
   const charts = chartRegions(g, width, height, spans);
   charts.push(...schematicBars(g, spans, width * height));
   let tables = [];
@@ -2341,7 +2106,6 @@ async function analyzePage(pdf, number, opts) {
 
   const atoms = spans.map((s) => atom("span", s.x0, s.y0, s.x1, s.y1, { span: s }));
   for (const b of [...tables, ...figures]) atoms.push(atom(b.type, ...b.bbox, { block: b }));
-  // Text is set in two or three columns; more gutters than that are a table's.
   const textGaps = pageGaps.length <= 2 ? pageGaps : [];
   const bands = readingOrder(atoms, Math.max(GUTTER_MIN, body * 0.8), textGaps, proseGutters(spans, textGaps));
 
@@ -2367,10 +2131,6 @@ async function analyzePage(pdf, number, opts) {
 
   const scanned = !chars.length && g.images.some((b) => area(b) > width * height * 0.5);
   const result = { number, width, height, blocks, scanned };
-  // The crops are cut now, by region, so that the drawing (megabytes per page) is not kept
-  // until the whole document is read. The document-wide passes still put figures together
-  // from their parts: those regions are worked out on a copy of the page and cut too. A
-  // region nobody foresaw has its page drawn again (cropImages).
   let crops = null;
   if (drawn) {
     crops = new Map();
@@ -2381,14 +2141,12 @@ async function analyzePage(pdf, number, opts) {
       absorbFormulaBits(trial);
       composeFigures(trial, body);
       cropTargets(trial).forEach(cut);
-    } catch { /* the page is drawn again if it comes to that */ }
-    drawn.canvas.width = drawn.canvas.height = 0; // free memory early
+    } catch {  }
+    drawn.canvas.width = drawn.canvas.height = 0;
   }
   return { page: result, pdfPage: page, sizes, chars: chars.length, crops };
 }
 
-// An option that is a drawing ("A" at the middle of its left side) is read from the top of
-// the drawing, so the letter came out after it: put it first.
 function lettersBeforeFigures(blocks) {
   for (let i = 0; i + 1 < blocks.length; i++) {
     const f = blocks[i], b = blocks[i + 1];
@@ -2398,8 +2156,6 @@ function lettersBeforeFigures(blocks) {
     }
   }
 }
-// An option that is a formula: its letter, smaller and lower than the fraction, was read as a
-// subscript with no base ("_A d(Q) = 1/4 d(R)"). It is the option's marker.
 const SCRIPT_LETTER = /^[_^]\{?([A-E])\}?\s+(?=\S)/;
 function optionFormulas(blocks) {
   for (const b of blocks) {
@@ -2416,7 +2172,7 @@ function groupRotated(chars) {
   const groups = [];
   for (const ch of chars) {
     const last = groups.length ? groups[groups.length - 1][groups[groups.length - 1].length - 1] : null;
-    const d = Math.max(charSize(ch), ch.x1 - ch.x0) * 3; // rotated glyph: its box is turned too
+    const d = Math.max(charSize(ch), ch.x1 - ch.x0) * 3;
     if (last && Math.abs((ch.x0 + ch.x1) / 2 - (last.x0 + last.x1) / 2) < d &&
         Math.abs((ch.y0 + ch.y1) / 2 - (last.y0 + last.y1) / 2) < d) groups[groups.length - 1].push(ch);
     else groups.push([ch]);
@@ -2426,8 +2182,6 @@ function groupRotated(chars) {
 
 const FURNITURE = new Set(["header", "footer", "page_number"]);
 
-// The back cover of a printed booklet: colour and day codes for the print shop, a logo, bar
-// codes; labels and numbers on the last page, hardly a lower-case word. Page furniture.
 function markBackCover(pages) {
   if (pages.length < 4) return;
   const p = pages[pages.length - 1];
@@ -2439,13 +2193,9 @@ function markBackCover(pages) {
   if (tokens.length >= 15 && numeric >= tokens.length * 0.3 && lower <= 3) for (const b of blocks) b.type = "footer";
 }
 const BARE_NUMBER = /^\s*[0-9]{1,4}\s*$/;
-// Could these be the numbers of a running head? Its numbers stay put ("VOL. 12") or follow the
-// page ("Página 3 de 32", "8836 IEEE…"). Numbers that do neither — "QUESTÃO 117" on one page,
-// "QUESTÃO 131" on another — are headings of the content.
 function runningNumbers(byPage) {
   const lists = [...byPage.values()];
   if (byPage.size < 2 || !lists.some((v) => v.length)) return true;
-  // (Order is not kept: the page number moves from the left on even pages to the right.)
   const count = (v) => v.reduce((m, n) => m.set(n, (m.get(n) || 0) + 1), new Map());
   let fixed = count(lists[0]);
   for (const v of lists) {
@@ -2456,7 +2206,7 @@ function runningNumbers(byPage) {
   for (const [page, v] of byPage) {
     const left = new Map(fixed), rest = [];
     for (const n of v) { if (left.get(n) > 0) left.set(n, left.get(n) - 1); else rest.push(n); }
-    if (rest.length > 1) return true; // too many moving numbers to judge: keep the old rule
+    if (rest.length > 1) return true;
     for (const n of rest) offsets.add(n - page);
   }
   return offsets.size <= 1;
@@ -2464,13 +2214,12 @@ function runningNumbers(byPage) {
 function markFurniture(pages) {
   const key = (b) => b.type === "figure"
     ? `fig:${b.bbox.map((v, i) => Math.round((i < 2 ? v : v - b.bbox[i - 2]) / 6)).join(",")}`
-    // "8836 IEEE TRANS…" = "IEEE TRANS…"; "2 CIÊNCIAS… • AZUL •" (even page) = "CIÊNCIAS… • AZUL 3"
     : signature(b.text).replace(/^([#•·|–—-]\s*)+|(\s*[#•·|–—-])+$/g, "");
   const zone = (b, p) => {
     if (!b.bbox || !["paragraph", "heading", "list_item", "figure"].includes(b.type)) return null;
     const [x0, y0, x1, y1] = b.bbox;
     if (x1 - x0 < p.width * 0.06 && y1 - y0 > p.height * 0.1 &&
-        (x1 <= p.width * 0.1 || x0 >= p.width * 0.9)) return b.type !== "figure" ? "margin" : "margin-figure"; // side stamp; a figure once it repeats
+        (x1 <= p.width * 0.1 || x0 >= p.width * 0.9)) return b.type !== "figure" ? "margin" : "margin-figure";
     if (b.bbox[3] <= p.height * EDGE_ZONE + 20 || (b.type === "figure" && b.bbox[1] <= p.height * EDGE_ZONE)) return "header";
     if (b.bbox[1] >= p.height * (1 - EDGE_ZONE) - 20) return "footer";
     return null;
@@ -2490,11 +2239,8 @@ function markFurniture(pages) {
     }
     for (const k of seen) counts.set(k, (counts.get(k) || 0) + 1);
   }
-  for (const [k, byPage] of numbers) if (!runningNumbers(byPage)) counts.set(k, 0); // "QUESTÃO 117", "QUESTÃO 131"… at the top of pages: content
-  const need = Math.max(2, Math.ceil(pages.length * 0.3)); // running heads alternate on odd/even pages
-  // Bare numbers at the edge of the page are its number only when they follow the page: one a
-  // page, page + a constant. Two on a page, at the head of each column ("02" | "03"), are the
-  // numbers of the questions under them.
+  for (const [k, byPage] of numbers) if (!runningNumbers(byPage)) counts.set(k, 0);
+  const need = Math.max(2, Math.ceil(pages.length * 0.3));
   const bare = new Map();
   for (const p of pages) for (const b of p.blocks) {
     const z = zone(b, p);
@@ -2519,7 +2265,6 @@ function markFurniture(pages) {
       else if (b.type !== "figure" && PAGE_NUMBER.test(b.text.trim())) b.type = "page_number";
       else if (pages.length >= 2 && (counts.get(z + "|" + k) || 0) >= (b.type === "figure" ? 2 : need) && k.length >= 3) b.type = z;
       else if (pages.length >= 2 && b.type !== "figure") {
-        // A running stamp glued to another line of the margin ("©2026 IEEE" + "Authorized…").
         for (const [ck, n] of counts) {
           const stamp = ck.slice(ck.indexOf("|") + 1);
           if (n >= need && ck.startsWith(z + "|") && stamp.length >= 20 && stamp.length >= k.length * 0.5 && k.includes(stamp)) { b.type = z; break; }
@@ -2528,9 +2273,6 @@ function markFurniture(pages) {
     }
 }
 
-// The height of a glyph box depends on the font's metrics: a 14 pt bold title can come out
-// shorter than 12 pt author names. Blocks are compared by their real size instead, scaled so
-// that body text keeps its box height.
 function normalizeSizes(pages, body) {
   const weight = new Map();
   for (const p of pages) for (const b of p.blocks) {
@@ -2544,15 +2286,12 @@ function normalizeSizes(pages, body) {
   for (const p of pages) for (const b of p.blocks) if (b.pt && b.font_size) b.font_size = (b.pt / bodyPt) * body;
 }
 
-// Questions numbered by a bare bold number over them ("01", "02"… in a box) — headings, once
-// the numbers run in order through the document. (A lone bold number is otherwise an axis tick
-// or a value: those do not count up.)
 function questionNumbers(pages) {
   const found = pages.flatMap((p) => p.blocks.filter((b) => b.type === "paragraph" && b.bold && /^[0-9]{1,3}$/.test((b.text || "").trim())));
   let run = [], best = [];
   for (const b of found) {
     const n = parseInt(b.text, 10);
-    if (run.length && n - parseInt(run[run.length - 1].text, 10) > 0 && n - parseInt(run[run.length - 1].text, 10) <= 4) run.push(b); // (a number lost in a figure leaves a gap)
+    if (run.length && n - parseInt(run[run.length - 1].text, 10) > 0 && n - parseInt(run[run.length - 1].text, 10) <= 4) run.push(b);
     else run = [b];
     if (run.length > best.length) best = [...run];
   }
@@ -2560,8 +2299,6 @@ function questionNumbers(pages) {
 }
 function classifyHeadings(pages, body) {
   const candidates = [];
-  // Between the title and the abstract of the first page: authors and affiliations, often
-  // set bigger than the body, but not headings.
   const front = new Set();
   const first = pages[0];
   if (first && first.number === 1) {
@@ -2577,32 +2314,28 @@ function classifyHeadings(pages, body) {
       }
     }
   }
-  // "TABLE I" on a line of its own, and the lines in capitals right under it: a caption.
   const titles = new Set();
   const tableTitle = (prev) => !!prev && (titles.has(prev) || /^(table|tabela|quadro)\s+[ivxlc\d]+\.?$/i.test((prev.text || "").trim()));
   for (const p of pages) {
     p.blocks.forEach((b, i) => {
-      // A one-line "list item" set bold or bigger than the body is a numbered section heading.
       const neighbours = [p.blocks[i - 1], p.blocks[i + 1]].filter(Boolean).map((x) => x.type);
-      const romanCaps = () => { // "I. INTRODUCTION" in small caps
+      const romanCaps = () => {
         const l = [...b.text].filter((c) => /\p{L}/u.test(c));
         return /^[IVX]{1,4}\.$/.test(b.marker) && l.length >= 4 && l.every((c) => c === c.toUpperCase() && c !== c.toLowerCase());
       };
-      const letterTitle = () => { // "A. Image Denoising": a subsection, set in Title Case
+      const letterTitle = () => {
         if (!/^[A-Z]\.$/.test(b.marker) || b.text.length > 70 || /[.,;:]$/.test(b.text.trimEnd())) return false;
         const listed = [p.blocks[i - 1], p.blocks[i + 1]].some((x) => x && x.type === "list_item" && /^[A-Z]\.$/.test(x.marker || ""));
         return !listed && /^\p{Lu}/u.test(b.text) && b.text.split(/\s+/).length <= 10;
       };
-      // "3. Method" / "3.1. Setup" in bold and bigger than the body: sections, even one
-      // right after the other.
       const boldSection = b.type === "list_item" && b.bold && /^\d+(\.\d+)*\.?$/.test(b.marker || "") && b.lines <= 2 &&
         b.text.length <= 120 && !/\.$/.test(b.text.trimEnd()) && (b.font_size || body) >= body * 1.05;
       const oneLine = b.type === "list_item" && b.lines === 1 && b.marker && b.text.length <= 80;
-      const titled = !!oneLine && (romanCaps() || letterTitle()); // a title by its form
+      const titled = !!oneLine && (romanCaps() || letterTitle());
       if (boldSection || titled || (oneLine && !neighbours.includes("list_item") &&
           ((/^\d/.test(b.marker) &&
             ((b.font_size || body) >= body * 1.25 || (b.bold && !/\.$/.test(b.text.trimEnd()))))))) {
-        if (b.runs?.length) b.runs[0].text = `${b.marker} ${b.runs[0].text}`; // the number is part of the title
+        if (b.runs?.length) b.runs[0].text = `${b.marker} ${b.runs[0].text}`;
         b.text = `${b.marker} ${b.text}`;
         b.type = "paragraph";
         delete b.marker;
@@ -2611,13 +2344,13 @@ function classifyHeadings(pages, body) {
       if (titled) { candidates.push([b, "bold"]); return; }
       const text = b.text.trim();
       if (b.lines > 3 || text.length > 200 || /[,;]$/.test(text) || CAPTION.test(text)) return;
-      if (!/\p{L}{3}/u.test(text)) return; // axis ticks, a lone number: not a title
+      if (!/\p{L}{3}/u.test(text)) return;
       if (front.has(b)) return;
       const size = b.font_size || body;
       const nxt = p.blocks.slice(i + 1).find((x) => !FURNITURE.has(x.type));
       const letters = [...text].filter((c) => /\p{L}/u.test(c));
       const caps = letters.length >= 4 && letters.every((c) => c === c.toUpperCase() && c !== c.toLowerCase()) && text.length <= 90;
-      const kv = KEY_VALUE.test(text) && size < body * 1.4; // "FCR: Robust…" in title size is a title
+      const kv = KEY_VALUE.test(text) && size < body * 1.4;
       if (size >= body * 1.18 && !kv) candidates.push([b, "size"]);
       else if (kv) return;
       else if (b.bold && text.length <= 140 && b.lines <= 2 && !text.endsWith(".") && (!nxt || !nxt.bold || nxt.type !== "paragraph")) candidates.push([b, "bold"]);
@@ -2637,21 +2370,20 @@ function classifyHeadings(pages, body) {
     const m = NUMBERED_HEADING.exec(b.text);
     if (m && why !== "size") b.level = Math.min(6, Math.max(b.level, (m[1].match(/\./g) || []).length + 1 + (top ? 1 : 0)));
   }
-  // A title set on two lines (centred, or cut at a hyphen) is one heading.
   const numbered = (t) => NUMBERED_HEADING.test(t) || /^([IVX]{1,4}|[A-Z])\.\s/.test(t) || /^(appendix|ap[eê]ndice|anexo)\b/i.test(t);
   for (const p of pages) {
     const out = [];
     for (const b of p.blocks) {
       const a = out[out.length - 1];
       if (a && a.type === "heading" && b.type === "heading" && a.level === b.level && a.bbox && b.bbox && !numbered(b.text) &&
-          !/^(quest[ãa]o|question|exerc[íi]cio)\s+\d{1,3}$/i.test(a.text.trim()) && // "QUESTÃO 4", then a title
+          !/^(quest[ãa]o|question|exerc[íi]cio)\s+\d{1,3}$/i.test(a.text.trim()) &&
           Math.abs((a.font_size || body) - (b.font_size || body)) <= body * 0.1 && !!a.bold === !!b.bold &&
           b.bbox[1] - a.bbox[3] < (b.font_size || body) * 0.9 && b.bbox[1] >= a.bbox[1] &&
           Math.min(a.bbox[2], b.bbox[2]) - Math.max(a.bbox[0], b.bbox[0]) > 0) {
         a.text = /\p{L}-$/u.test(a.text) ? a.text.slice(0, -1) + b.text : `${a.text} ${b.text}`;
         a.bbox = [Math.min(a.bbox[0], b.bbox[0]), a.bbox[1], Math.max(a.bbox[2], b.bbox[2]), Math.max(a.bbox[3], b.bbox[3])];
         a.lines = (a.lines || 1) + (b.lines || 1);
-        delete a.runs; // one style for the whole title
+        delete a.runs;
         if (a.line_boxes && b.line_boxes) a.line_boxes = [...a.line_boxes, ...b.line_boxes];
         continue;
       }
@@ -2661,12 +2393,6 @@ function classifyHeadings(pages, body) {
   }
 }
 
-// A displayed formula is drawn in pieces: the big "∑", its limits, the body. Pieces of one
-// or two glyphs that ended up as blocks of their own go back into the formula beside them.
-// Options set two to a line ("a) −2.   c) −4." over "b) −3.   d) −5."): one item each, in the
-// order of their letters.
-// "A M B QUESTÃO 53": the letters of a drawing beside the heading, read on its line.
-// An option cut by the end of a column or page: the lower-case rest is the same option.
 function joinOptionTails(pages) {
   let prev = null, prevPage = null;
   const plain = (text) => ({ text, bold: false, italic: false, script: null });
@@ -2695,7 +2421,7 @@ function isolateQuestionLabels(p) {
     const m = (b.type === "heading" || b.type === "paragraph") ? /^((?:[A-Z]\s+){1,4})((?:QUEST[ÃA]O|Quest[ãa]o)\s+\d{1,3})$/.exec(b.text.trim()) : null;
     if (m) { out.push(newBlock("paragraph", b.bbox, { text: m[1].trim() })); b.text = m[2]; delete b.runs; }
     const stacked = b.type === "heading" && b.bbox ? /^\s*((?:QUEST[ÃA]O|Quest[ãa]o)\s+\d{1,3})\s*\n([\s\S]+)$/.exec(b.text) : null;
-    if (stacked) { // "QUESTÃO 43" over "TEXTO I": the label is a heading of its own
+    if (stacked) {
       const [x0, y0, x1, y1] = b.bbox;
       const boxes = b.line_boxes || [];
       const cut = boxes.length > 1 ? boxes[0][3] : (y0 + y1) / 2;
@@ -2710,8 +2436,6 @@ function isolateQuestionLabels(p) {
   }
   p.blocks = out;
 }
-// The runs of `text` cut in two: [0, end) and [start, …). Null when they do not spell the text,
-// or a cut falls inside a run that is one piece of math.
 function splitRuns(runs, text, end, start) {
   if (runs.map((r) => r.text).join("") !== text) return null;
   const left = [], right = [];
@@ -2744,7 +2468,6 @@ function splitOptionPairs(p) {
     for (const b of run) {
       const first = /^\(?([a-eA-E])[).]$/.exec((b.marker || "").trim());
       const m = first ? /^(.*?\S)\s+\(?([a-eA-E])\)\s+(\S[\s\S]*)$/d.exec(b.text) : null;
-      // (the second label is written like the first: "a) … c) …", not "a) … (C) …")
       const same = !!m && (m[2] === m[2].toLowerCase()) === (first[1] === first[1].toLowerCase()) &&
         (b.marker || "").trim().startsWith("(") === (b.text[m.indices[2][0] - 1] === "(");
       if (first && m && same && m[2].toLowerCase().charCodeAt(0) - first[1].toLowerCase().charCodeAt(0) >= 2) {
@@ -2752,7 +2475,7 @@ function splitOptionPairs(p) {
         const second = newBlock("list_item", b.bbox, { text: m[3], marker: paren ? `(${m[2]})` : `${m[2]})` });
         const halves = b.runs ? splitRuns(b.runs, b.text, m[1].length, b.text.length - m[3].length) : null;
         b.text = m[1]; delete b.runs;
-        if (halves) [b.runs, second.runs] = halves; // (stacked fractions keep their LaTeX in the runs)
+        if (halves) [b.runs, second.runs] = halves;
         items.push([first[1].toLowerCase(), b], [m[2].toLowerCase(), second]);
         split = true;
       } else items.push([first ? first[1].toLowerCase() : "", b]);
@@ -2764,7 +2487,6 @@ function splitOptionPairs(p) {
   p.blocks = out;
 }
 function absorbFormulaBits(page) {
-  // "(21)" out in the margin, level with a formula: that formula's number.
   page.blocks = page.blocks.filter((b) => {
     const label = `${b.marker || ""}${b.text}`.trim();
     if (!["paragraph", "list_item"].includes(b.type) || !b.bbox || !EQ_NUMBER.test(label)) return true;
@@ -2798,8 +2520,6 @@ function absorbFormulaBits(page) {
   page.blocks = keep;
 }
 
-// A figure made of several pictures with labels around them (sub-titles, "(a)", axis ticks):
-// what is stacked right above a "Figure N" caption, down to the caption, is one figure.
 const FIGURE_CAPTION = /^(fig|gr[aá]fico|chart|imagem|image|esquema|diagram)/i;
 function composeFigures(page, body) {
   const live = (b) => b.bbox && !FURNITURE.has(b.type);
@@ -2809,18 +2529,16 @@ function composeFigures(page, body) {
     if (b.type === "figure") return true;
     if (isCaption(b)) return false;
     const t = b.text || "";
-    if (b.type === "table") return t.length <= 400 || first; // right above the caption: a chart
+    if (b.type === "table") return t.length <= 400 || first;
     if (b.type === "heading" && /\p{L}{3}/u.test(t) && (NUMBERED_HEADING.test(t) || /^[IVX]+\.\s/.test(t))) return false;
     return ((b.lines || 1) <= 2 && t.length <= 60) || ((b.font_size || body) < body * 0.88 && t.length <= 250);
   };
-  // The source under a picture, or the end of it on its next line ("fev. 2024.)"), is not in it.
   const sources = page.blocks.filter((b) => live(b) && SOURCE_START.test((b.text || "").trim()));
   const source = (b) => {
     const t = (b.text || "").trim();
     if (sources.includes(b)) return true;
     return t.endsWith(")") && !t.includes("(") && sources.some((u) => Math.abs(b.bbox[1] - u.bbox[3]) < (b.font_size || body) * 1.2);
   };
-  // Text printed inside a picture (ticks, legend) is part of it.
   for (const fig of page.blocks.filter((b) => b.type === "figure" && b.bbox)) {
     const within = page.blocks.filter((b) => b !== fig && live(b) && b.type !== "figure" && label(b) && !source(b) && inside(b.bbox, fig.bbox, 2));
     if (!within.length) continue;
@@ -2836,16 +2554,14 @@ function composeFigures(page, body) {
     let parts = [];
     let top = cap.bbox[1];
     for (const b of above) {
-      if (b.bbox[3] < top - 28) break; // white space: the figure ended
+      if (b.bbox[3] < top - 28) break;
       if (label(b, !parts.length)) { parts.push(b); top = Math.min(top, b.bbox[1]); }
-      else if (b.bbox[3] <= top + 2) break; // body text above
+      else if (b.bbox[3] <= top + 2) break;
     }
-    // Under a "Figure" caption, a grid of rules with text is a chart, not a table.
     let pictures = parts.filter((b) => b.type === "figure");
     if (!pictures.length) pictures = parts.filter((b) => b.type === "table");
-    if (!pictures.length && parts.length >= 6) pictures = parts; // a chart drawn with no frame: only its labels
+    if (!pictures.length && parts.length >= 6) pictures = parts;
     if (!pictures.length) continue;
-    // Above the topmost picture only its title belongs: centred on a picture, or small print.
     const pictureTop = Math.min(...pictures.map((b) => b.bbox[1]));
     parts = parts.filter((b) => {
       if (pictures.includes(b) || b.bbox[3] > pictureTop + 2) return true;
@@ -2865,7 +2581,6 @@ function composeFigures(page, body) {
   }
 }
 
-// "Table 1 presents the results…" is a sentence; "Table 1: Results" and "Table 1 Results" are captions.
 export function captionText(t) {
   const m = CAPTION.exec(t);
   if (!m) return false;
@@ -2893,12 +2608,6 @@ function linkCaptions(page) {
   }
 }
 
-// ---------------------------------------------------------------- glyphs read from their ink
-// The same code means another sign in another font subset, so the cache is per font. Only in a
-// browser (a canvas is needed); elsewhere the placeholders go, as PDFium's unread glyphs did.
-// What a reader of the page never sees: glyphs above or below the visible box (the printer's
-// slug: "prova.indd 5 28/08/2024 16:10:59") and microprint (the "ENEM2024ENEM2024…" band of
-// 1.8 pt letters). (A line that runs off the right edge is kept: the page's own text, set too long.)
 const MICROTEXT_PT = 3.0;
 function readable(chars, width, height) {
   return chars.filter((c) => {
@@ -2913,7 +2622,7 @@ async function readUnmapped(page, chars) {
     for (const c of chars) {
       if (!c.unmapped || shapes.has(c.unmapped)) continue;
       shapes.set(c.unmapped, null);
-      try { shapes.set(c.unmapped, await renderShape(page, c)); } catch { /* unread */ }
+      try { shapes.set(c.unmapped, await renderShape(page, c)); } catch {  }
     }
   }
   const out = [], pieces = [];
@@ -2943,13 +2652,9 @@ async function renderShape(page, c, scale = 12) {
     for (let x = 0; x < w; x++) { const k = (y * w + x) * 4; row.push(0.299 * px[k] + 0.587 * px[k + 1] + 0.114 * px[k + 2] < 128); }
     dark.push(row);
   }
-  // The box is the glyph's whole line height, so a rule drawn across it (a fraction bar
-  // over a denominator) crosses it from edge to edge: that ink is not the sign.
   for (const row of dark) if (row.every(Boolean)) row.fill(false);
   return classifyShape(dark);
 }
-// "+", "−", "=", "≡", "×", "·", "(" / ")" (a top piece or a whole bracket), "(~" / ")~" (a lower
-// piece), "|" (an extension), or null.
 export function classifyShape(dark) {
   const ys = dark.map((r, y) => (r.some(Boolean) ? y : -1)).filter((y) => y >= 0);
   if (!ys.length) return null;
@@ -2996,8 +2701,6 @@ export function classifyShape(dark) {
   if (ink / (w * h) > 0.6 && Math.abs(w - h) <= 0.3 * Math.max(w, h)) return "·";
   return null;
 }
-// A tall bracket built of pieces: its top piece was kept as "(" or ")"; its box grows over the
-// extensions and the lower piece stacked under it, so it spans what it encloses.
 function joinBracketPieces(chars, pieces) {
   const out = [...chars];
   for (const p of [...pieces].sort((a, b) => a.y0 - b.y0)) {
@@ -3019,14 +2722,11 @@ async function drawPage(pdfPage, scale) {
   canvas.width = Math.ceil(viewport.width);
   canvas.height = Math.ceil(viewport.height);
   await pdfPage.render({ canvasContext: canvas.getContext("2d"), viewport, background: "white" }).promise;
-  // (Not in pdf.js's public API: the operator list it keeps for the render it has just done.
-  // When it is not there, the caller asks for one the usual way.)
   const lists = [...(pdfPage._intentStates?.values?.() || [])].map((state) => state.operatorList);
   const ops = lists.find((l) => l?.lastChunk && l.fnArray?.length && l.argsArray?.length === l.fnArray.length) || null;
   return { canvas, ops };
 }
 const cropTargets = (page) => page.blocks.filter((b) => (b.type === "figure" || b.type === "table" || b.type === "formula") && b.bbox);
-// The region of a block (and 3 pt around it) as PNG, or null when there is nothing to show.
 function cropOf(canvas, b, scale) {
   const pad = 3;
   const x0 = Math.max(0, (b.bbox[0] - pad) * scale), y0 = Math.max(0, (b.bbox[1] - pad) * scale);
@@ -3038,8 +2738,6 @@ function cropOf(canvas, b, scale) {
   c.getContext("2d").drawImage(canvas, x0, y0, w, h, 0, 0, w, h);
   return { width: w, height: h, data: c.toDataURL("image/png").split(",")[1] };
 }
-// `ready`: the crops cut while the page was analysed (region -> crop), used when every block
-// to show has its region among them; otherwise the page is drawn again.
 async function cropImages(pdfPage, page, opts, ready = null) {
   const targets = cropTargets(page);
   if (!targets.length) return;
@@ -3053,7 +2751,7 @@ async function cropImages(pdfPage, page, opts, ready = null) {
     counters[b.type] = (counters[b.type] || 0) + 1;
     b.image = { name: `p${page.number}-${b.type}-${counters[b.type]}.png`, mime: "image/png", width: crop.width, height: crop.height, data: crop.data };
   }
-  if (canvas) canvas.width = canvas.height = 0; // free memory early
+  if (canvas) canvas.width = canvas.height = 0;
 }
 
 export function parsePageSpec(spec, count) {
@@ -3085,22 +2783,13 @@ async function readMetadata(pdf) {
   } catch { return {}; }
 }
 
-/**
- * Extract a structured document in the browser.
- * @param {ArrayBuffer} data
- * @param {{pages?: string, password?: string, tables?: boolean, formulas?: boolean, images?: boolean,
- *          imageScale?: number, onProgress?: (done:number, total:number) => void}} opts
- * @returns {Promise<{doc: object, pdf: any}>}
- */
-const MAX_WORKERS = 4; // copies of the document read at once, each in a pdf.js worker
-const PAGES_PER_WORKER = 4; // below this many pages per copy, opening another does not pay
+const MAX_WORKERS = 4;
+const PAGES_PER_WORKER = 4;
 
 export async function extractDocument(data, opts = {}) {
   const started = performance.now();
   const o = { tables: true, formulas: true, images: false, imageScale: 2, ...opts };
-  // fontExtraProperties: glyph names, to read math symbols that have no Unicode mapping.
   const open = (bytes) => pdfjsLib.getDocument({ data: new Uint8Array(bytes), password: o.password || undefined, isEvalSupported: false, fontExtraProperties: true });
-  // (pdf.js takes the bytes away with it: a copy is kept to open the document again below.)
   const spare = typeof Worker !== "undefined" && data.byteLength ? data.slice(0) : null;
   const task = open(data);
   let pdf;
@@ -3113,9 +2802,6 @@ export async function extractDocument(data, opts = {}) {
   const indices = parsePageSpec(o.pages, pdf.numPages);
   const metadata = await readMetadata(pdf);
   o.tex = isTexProducer(metadata.producer);
-  // pdf.js reads a page — and decodes its images — in one worker thread, and that is where
-  // most of the time goes. A longer document is opened a few times, each copy with a worker
-  // of its own, and its pages are shared out between them.
   const cores = (typeof navigator !== "undefined" && navigator.hardwareConcurrency) || 2;
   const copies = spare ? Math.max(0, Math.min(MAX_WORKERS, cores - 1, Math.floor(indices.length / PAGES_PER_WORKER)) - 1) : 0;
   const extra = Array.from({ length: copies }, (_, k) => open(k + 1 < copies ? spare.slice(0) : spare));
@@ -3128,7 +2814,6 @@ export async function extractDocument(data, opts = {}) {
       o.onProgress?.(++done, indices.length);
     }
   };
-  // (A copy that fails to open just takes no pages; the others read them all.)
   await Promise.all([readPages(pdf), ...extra.map((t) => t.promise.then(readPages, () => {}))]);
   const layoutMs = performance.now() - started;
   const total = new Map();
@@ -3187,12 +2872,6 @@ export async function openPdf(data, password) {
   return pdfjsLib.getDocument({ data: new Uint8Array(data), password: password || undefined, isEvalSupported: false, fontExtraProperties: true }).promise;
 }
 
-// ---------------------------------------------------------------- reading a region again (layout editor)
-/**
- * The glyphs of a page as the layout analysis sees them (visible, fractions and roots put
- * back on the line), for the layout editor to read again whatever region the user draws.
- * @returns {Promise<{chars: object[], rotated: object[], fonts: object[], width: number, height: number, graphics: object}>}
- */
 export async function pageGlyphs(pdf, number) {
   const tex = isTexProducer((await readMetadata(pdf)).producer);
   const page = await pdf.getPage(number);
@@ -3208,11 +2887,6 @@ export async function pageGlyphs(pdf, number) {
   return { chars, rotated, fonts, width, height, graphics: g };
 }
 
-/**
- * What a region of the page holds, read as a block of `type` — the same way the extraction
- * reads it: `{ text, rows?, latex?, number?, marker?, runs? }`. A glyph belongs to the region
- * when its centre does.
- */
 export function readRegion(glyphs, bbox, type) {
   const [x0, y0, x1, y1] = bbox;
   const inBox = (c) => {
@@ -3222,16 +2896,13 @@ export function readRegion(glyphs, bbox, type) {
   const chars = glyphs.chars.filter(inBox);
   const spans = chars.length ? buildSpans(chars, glyphs.fonts) : [];
   if (type === "figure") {
-    // The words printed in a picture: its labels, the rotated ones too.
     const rotated = groupRotated(glyphs.rotated.filter(inBox)).map((grp) => new Span(grp, glyphs.fonts, true));
     return { text: [...spans, ...rotated].map((s) => s.text.trim()).filter(Boolean).join(NEWLINE) };
   }
   if (!spans.length) return type === "table" ? { text: "", rows: [] } : { text: "" };
-  // The lines, top to bottom, each left to right.
   const lines = bandsOf(spans.map((s) => atom("span", s.x0, s.y0, s.x1, s.y1, { span: s })))
     .map((band) => new Line(band.map((a) => a.span).sort((a, b) => a.x0 - b.x0)));
   if (type === "table") {
-    // Its rules first, as the extraction does (cells may wrap inside a ruled grid)…
     let rows = null;
     if (glyphs.graphics) {
       const near = (v, a, b) => v >= a - 2 && v <= b + 2;
@@ -3244,7 +2915,6 @@ export function readRegion(glyphs, bbox, type) {
       const best = found.sort((a, b) => area(b.bbox) - area(a.bbox))[0];
       if (best) rows = best.rows;
     }
-    // …otherwise its lines: a line with a single piece continues the row above it.
     if (!rows) {
       const bands = bandsOf(spans.map((s) => atom("span", s.x0, s.y0, s.x1, s.y1, { span: s })));
       const left = Math.min(...spans.map((s) => s.x0)), right = Math.max(...spans.map((s) => s.x1));
@@ -3273,8 +2943,6 @@ export function readRegion(glyphs, bbox, type) {
     const size = median(lines.map((l) => l.size));
     return { text: lines.map((l) => " ".repeat(Math.max(0, Math.round((l.x0 - left) / Math.max(size * 0.6, 1)))) + l.text).join("\n") };
   }
-  // Where a line could have gone on is measured against the rest of its column, as when the
-  // page was read: three short centred lines are three lines, not one sentence.
   const column = pageLines(glyphs).filter((l) => {
     const cx = (l.x0 + l.x1) / 2, cy = (l.y0 + l.y1) / 2;
     const within = cx >= x0 && cx <= x1 && cy >= y0 && cy <= y1;
@@ -3295,7 +2963,6 @@ export function readRegion(glyphs, bbox, type) {
   return out;
 }
 
-// Every line of the page, each run of text on a row on its own (two columns: two lines).
 function pageLines(glyphs) {
   if (!glyphs.lines) {
     const spans = glyphs.chars.length ? buildSpans(glyphs.chars, glyphs.fonts) : [];
@@ -3313,7 +2980,6 @@ function pageLines(glyphs) {
   return glyphs.lines;
 }
 
-/** A PNG crop of a region of a page (2× its size in points), for a block the editor changed. */
 export async function cropRegion(pdf, number, bbox, scale = 2) {
   if (typeof document === "undefined") return null;
   const page = await pdf.getPage(number);

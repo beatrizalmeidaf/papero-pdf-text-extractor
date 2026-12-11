@@ -1,24 +1,15 @@
-// Fidelity signals — the browser side of src/papero_extract/fidelity.py, on the document
-// JSON (so it works with either engine). Heuristic checks, not accuracy: there is no ground
-// truth for an arbitrary PDF. Thresholds share their names with fidelity.py: keep in sync.
-//
-// Besides the report, `assess()` says *where* each problem is — the words of the PDF that
-// are not in the output and the blocks that failed a check — for the compare view to draw.
 
 export const SIGNALS = ["text", "reading_order", "tables", "figures", "formulas"];
 const WEIGHTS = { text: 0.4, reading_order: 0.2, tables: 0.15, figures: 0.1, formulas: 0.15 };
-const TEXT_ERROR = 0.8, TEXT_WARNING = 0.95; // share of the page's words found in the output
-const TEXT_MIN = 200; // characters of text on a page before its share means anything
-const ORDER_ERROR = 0.1; // share of block-to-block steps that go backwards
-const GARBLED_ERROR = 0.05, GARBLED_WARNING = 0.005; // share of characters with no Unicode value
+const TEXT_ERROR = 0.8, TEXT_WARNING = 0.95;
+const TEXT_MIN = 200;
+const ORDER_ERROR = 0.1;
+const GARBLED_ERROR = 0.05, GARBLED_WARNING = 0.005;
 const FURNITURE = new Set(["header", "footer", "page_number"]);
 const TOKEN = /[\p{L}\p{N}]+/gu;
 const TABLE_CAPTION = /^(tab(ela|le)?|quadro)(?![\p{L}\p{N}_])/iu;
 const FIGURE_CAPTION = /^(fig(ura|ure)?|gr[aá]fico|chart)(?![\p{L}\p{N}_])/iu;
 
-// ---------------------------------------------------------------- reference text
-// What pdf.js reads on each page, with no layout analysis: Map(page number -> [{ str, box }]),
-// boxes in points with the origin at the top-left, like the blocks' bbox.
 export async function referenceItems(pdf, numbers) {
   const out = new Map();
   for (const number of numbers) {
@@ -41,8 +32,6 @@ export async function referenceItems(pdf, numbers) {
   return out;
 }
 
-// Case, accents and ligatures out of the way: "ﬁ" = "fi", "´e" = "é" = "e".
-// An exponent is a number of its own: "10⁹" is "10" and "9", as the PDF has them.
 const SCRIPTS = /([\u00b2\u00b3\u00b9\u2070-\u209f]+)/g;
 const fold = (text) => text.replace(SCRIPTS, " $1 ").normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
 const tokens = (text) => fold(text).match(TOKEN) || [];
@@ -56,14 +45,10 @@ function pageOutput(page) {
   return parts.join("\n");
 }
 
-// Words of the reference found in the output, item by item: { matched, total, missing: [box] }.
 function coverage(items, output) {
   const have = new Map();
   const out = tokens(output);
   for (const t of out) have.set(t, (have.get(t) || 0) + 1);
-  // Without separators: a word hyphenated at a line end, or split by an accent drawn as its
-  // own glyph, is still there — and so is "10⁹" read as "109". Not for short numbers: "30" is
-  // inside too many other things, and the cells of a lost table would all be "found".
   const stream = out.join("");
   let matched = 0, total = 0;
   const missing = [];
@@ -91,8 +76,6 @@ function garbled(text) {
   return n;
 }
 
-// ---------------------------------------------------------------- geometry
-// `b` is read after `a` but sits wholly above it in the same column.
 function backwards(a, b) {
   if (b.bbox[3] > a.bbox[1] + 2) return false;
   const overlap = Math.min(a.bbox[2], b.bbox[2]) - Math.max(a.bbox[0], b.bbox[0]);
@@ -101,11 +84,8 @@ function backwards(a, b) {
 }
 
 const area = (b) => (b.bbox[2] - b.bbox[0]) * (b.bbox[3] - b.bbox[1]);
-// The JSON has no line count: a block taller than a line and a half of its own type is several.
 const multiLine = (b) => b.bbox[3] - b.bbox[1] > (b.format?.leading || (b.style?.size || 10) * 1.2) * 1.6;
 
-// Two blocks on the same spot. A one-line block inside another is how a run-in heading or
-// the tail of a reference looks, so only tables and multi-line blocks count.
 function overlaps(a, b) {
   const small = area(a) <= area(b) ? a : b;
   if (a.type !== "table" && b.type !== "table" && !multiLine(small)) return false;
@@ -122,11 +102,6 @@ function tableProblem(rows) {
   return cells.filter((c) => !c.trim()).length > cells.length * 0.5;
 }
 
-// ---------------------------------------------------------------- assessment
-// `reference`: referenceItems() of the source, or null (not a PDF). `captionText`: the
-// engine's test for "Table 1: …" against "Table 1 shows…".
-// -> { status, score, signals: { name: { ok, total, score } }, issues: [{ code, severity,
-//      count, pages }], pages: Map(number -> { missing: [box], flags: Map(block id -> [code]) }) }
 export function assess(doc, reference = null, captionText = () => true) {
   const signals = Object.fromEntries(SIGNALS.map((n) => [n, { ok: 0, total: 0 }]));
   const found = new Map();
@@ -178,7 +153,6 @@ export function assess(doc, reference = null, captionText = () => true) {
 
     const captions = (pattern) => content.filter((b) =>
       ["caption", "paragraph", "heading"].includes(b.type) && pattern.test((b.text || "").trim()) && captionText((b.text || "").trim()));
-    // The captions left without their table/figure: the ones no block claims.
     const orphans = (caps, blocks) => {
       const claimed = new Set(blocks.map((b) => b.caption).filter(Boolean));
       const free = caps.filter((c) => !claimed.has(c.text));

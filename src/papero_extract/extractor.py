@@ -33,10 +33,9 @@ log = logging.getLogger("papero_extract")
 Source = str | os.PathLike | bytes
 
 SCANNED_CHARS_PER_PAGE = 25
-TIKA_WAIT_S = 30.0  # how long structured mode waits for Tika's enrichment
+TIKA_WAIT_S = 30.0
 
 
-# --------------------------------------------------------------------------- errors
 class ExtractionError(Exception):
     code = "extraction_failed"
     status = 422
@@ -64,10 +63,9 @@ class EngineUnavailableError(ExtractionError):
     status = 503
 
 
-# --------------------------------------------------------------------------- fast-mode results
 @dataclass
 class PageText:
-    number: int  # 1-based
+    number: int
     text: str
 
 
@@ -94,7 +92,6 @@ class ExtractionResult:
         return data
 
 
-# --------------------------------------------------------------------------- helpers
 def parse_page_spec(spec: str | None, page_count: int) -> list[int]:
     """'1-3,5,9-' -> [0,1,2,4,8,...] (0-based, sorted, unique). None/'' = all pages."""
     if not spec or not spec.strip():
@@ -171,7 +168,6 @@ def _tika_parse(data: bytes, password: str | None, **kwargs) -> TikaDoc:
     if resp.status == 415:
         raise InvalidPDFError("Formato de arquivo não suportado pelo Tika.")
     if resp.status == 422 and is_pdf(data):
-        # Tika answers 422 with an empty body for encrypted *and* broken PDFs: PDFium tells which.
         _open_pdf(data, password).close()
     if resp.status >= 400:
         raise InvalidPDFError(f"O Tika não conseguiu ler o arquivo (HTTP {resp.status}).")
@@ -196,13 +192,12 @@ def _check_pages(indices: list[int], max_pages: int) -> None:
         )
 
 
-# --------------------------------------------------------------------------- fast mode (Tika)
 def worker_warmup(delay: float = 0.0) -> int:
     """Load PDFium and run the layout once, so a worker's first real request isn't cold."""
     from .tika_client import _WARMUP_PDF
 
     analyze_pages(_WARMUP_PDF, None, [0], LayoutOptions())
-    time.sleep(delay)  # keeps the task busy so the pool spawns every worker
+    time.sleep(delay)
     return os.getpid()
 
 
@@ -240,7 +235,6 @@ def extract_text(
     )
 
 
-# --------------------------------------------------------------------------- structured mode
 def extract(
     source: Source,
     *,
@@ -278,7 +272,6 @@ def extract(
     if not is_pdf(data):
         return _extract_other(data, password, pages, max_pages, started, tika)
 
-    # Tika runs in a thread (it's an HTTP call) while PDFium works in this one.
     tika_future = (
         _tika_threads().submit(_timed_tika, data, password, ocr == "force", ocr_language)
         if tika
@@ -354,7 +347,6 @@ def assemble(
             "unmapped_glyphs: fontes sem mapa Unicode; parte do texto pode estar ilegível"
         )
 
-    # Only pages with no text layer and a page-sized image: blank pages don't trigger OCR.
     scanned = [p for p in doc_pages if p.scanned]
     low_text = sum(1 for r in results if r.chars < SCANNED_CHARS_PER_PAGE)
     likely_scanned = bool(results) and low_text >= max(1, math.ceil(len(results) * 0.5))

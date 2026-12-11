@@ -2,8 +2,6 @@ import os
 import urllib.request
 import concurrent.futures
 
-# Using a list of fixed arxiv ids to guarantee we get real papers
-# To get 500, we can use the arXiv API to fetch 500 recent AI papers
 import urllib.parse
 import xml.etree.ElementTree as ET
 
@@ -18,7 +16,6 @@ def fetch_arxiv_pdfs(max_results=200, output_dir="benchmarks/dataset"):
     print(f"Buscando metadados de {max_results} papers no arXiv (com delay para evitar block)...")
     
     pdf_urls = []
-    # Paginate by 50 to avoid 429
     for start in range(0, max_results, 50):
         url = f"http://export.arxiv.org/api/query?search_query=cat:cs.AI&start={start}&max_results=50"
         print(f"Querying arXiv start={start}...")
@@ -31,7 +28,7 @@ def fetch_arxiv_pdfs(max_results=200, output_dir="benchmarks/dataset"):
                     for link in entry.findall("{http://www.w3.org/2005/Atom}link"):
                         if link.attrib.get("title") == "pdf":
                             pdf_urls.append(link.attrib.get("href"))
-            time.sleep(4) # Respect arXiv rate limits
+            time.sleep(4)
         except Exception as e:
             print(f"Erro na API do arXiv: {e}")
             break
@@ -54,7 +51,7 @@ def fetch_arxiv_pdfs(max_results=200, output_dir="benchmarks/dataset"):
             downloaded += 1
             if downloaded % 10 == 0:
                 print(f"Baixados {downloaded}/{len(pdf_urls)} PDFs reais...")
-            time.sleep(1) # Delay between downloads
+            time.sleep(1)
         except Exception as e:
             print(f"Falha ao baixar {url}: {e}")
 

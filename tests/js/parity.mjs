@@ -1,5 +1,3 @@
-// Runs web/assets/engine.js under Node and compares it with the Python engine's output
-// (written by expected.py). Usage: python expected.py out && node parity.mjs out
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -15,8 +13,6 @@ writeFileSync(enginePath, src);
 const { extractDocument, captionText, pageGlyphs, readRegion } = await import(pathToFileURL(enginePath).href);
 const { assess, referenceItems } = await import(pathToFileURL(join(here, "../../web/assets/fidelity.js")).href);
 
-// The fidelity report (web/assets/fidelity.js against fidelity.py): same verdict, same issues,
-// same counts. The text signal reads the page with another library, so only its score is compared.
 const verdict = (f) => ({
   status: f.status,
   issues: f.issues.map((i) => [i.code, i.severity, i.count, i.pages]),
@@ -36,8 +32,6 @@ const view = (doc) =>
 
 let failures = 0;
 
-// The inline-math writer (web/assets/mathtext.js against mathtext.py), sample by sample, and
-// the Markdown and text it gives for each fixture.
 const local = (f) => import(pathToFileURL(join(here, "../../web/assets", f)).href);
 const { inlineLatex } = await local("mathtext.js");
 const { toMarkdown, toText } = await local("export.js");
@@ -71,8 +65,6 @@ for (const name of ["structured", "hard", "declaration", "exam"]) {
   python: ${pyFid}
   js:     ${jsFid}`);
   } else console.log(`✓ ${name} fidelity: ${JSON.parse(jsFid).status}`);
-  // The layout editor reads a region again the way the extraction read it: every block's own
-  // region, read as its own type, gives back the block's content.
   let reread = 0;
   for (const page of doc.pages) {
     const glyphs = await pageGlyphs(pdf, page.number);
@@ -91,7 +83,6 @@ for (const name of ["structured", "hard", "declaration", "exam"]) {
   const txt = same(`${name} text, math as LaTeX`, readFileSync(join(dir, `${name}.latex.txt`), "utf8"), toText(pyDoc, { math: "latex" }));
   if (md && txt) console.log(`✓ ${name} markdown and text with LaTeX math`);
   if (name === "structured") {
-    // Take a paragraph out: the report must say so, and say where on the page it was.
     const first = doc.pages[0];
     const cut = { ...doc, pages: [{ ...first, blocks: first.blocks.filter((b) => b.type !== "paragraph") }, ...doc.pages.slice(1)] };
     const lost = assess(cut, await referenceItems(pdf, doc.pages.map((p) => p.number)), captionText);

@@ -26,14 +26,14 @@ class Settings:
     max_file_mb: int = 100
     max_pages: int = 5000
     workers: int = field(default_factory=lambda: max(1, os.cpu_count() or 1))
-    max_concurrent_jobs: int = 0  # 0 = workers * 4
+    max_concurrent_jobs: int = 0
     request_timeout_s: int = 120
-    parallel_threshold: int = 16  # pages; above this, layout is split across worker processes
+    parallel_threshold: int = 16
     api_keys: frozenset[str] = frozenset()
-    rate_limit_per_minute: int = 0  # 0 = off
+    rate_limit_per_minute: int = 0
     cors_origins: tuple[str, ...] = ("*",)
     enable_ui: bool = True
-    cache_entries: int = 64  # identical uploads + options are answered from memory
+    cache_entries: int = 64
     cache_mb: int = 256
 
     @property

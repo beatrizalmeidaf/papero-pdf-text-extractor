@@ -40,8 +40,8 @@ _WS = re.compile(r"[ \t\r\n ]+")
 @dataclass
 class TikaDoc:
     metadata: dict[str, str] = field(default_factory=dict)
-    pages: list[list[Block]] = field(default_factory=list)  # one list per page (or 1 for non-PDF)
-    tagged: bool = False  # headings came from the PDF's tag tree
+    pages: list[list[Block]] = field(default_factory=list)
+    tagged: bool = False
 
 
 class _Parser(HTMLParser):
@@ -52,16 +52,15 @@ class _Parser(HTMLParser):
         self.saw_page = False
         self.stack: list[str] = []
         self.buf: list[str] = []
-        self.block: str | None = None  # "p" | "h3" | "li" | "td" …
+        self.block: str | None = None
         self.list_depth = 0
         self.ol_counters: list[int] = []
         self.label: str | None = None
         self.in_label = False
         self.table: list[list[str]] | None = None
         self.row: list[str] | None = None
-        self.skip = 0  # inside <head>/<script>/<style>/<title>
+        self.skip = 0
 
-    # ------------------------------------------------------------------ helpers
     def _text(self) -> str:
         return _WS.sub(" ", "".join(self.buf)).strip()
 
@@ -102,7 +101,6 @@ class _Parser(HTMLParser):
         else:
             self._emit(Block("paragraph", None, text=text))
 
-    # ------------------------------------------------------------------ events
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
         if tag in ("head", "script", "style", "title"):
@@ -145,7 +143,7 @@ class _Parser(HTMLParser):
             return
         if tag in ("p", "li", "pre", "h1", "h2", "h3", "h4", "h5", "h6"):
             if self.block in ("td", "th"):
-                return  # paragraphs inside a table cell stay in the cell
+                return
             self._close_block()
             self.block = tag
             return
@@ -202,7 +200,7 @@ class _Parser(HTMLParser):
             self.label_buf.append(data)
             return
         if self.block is None:
-            if data.strip():  # loose text directly in <body>/<div>
+            if data.strip():
                 self.block = "p"
             else:
                 return

@@ -71,7 +71,6 @@ def structured_pdf(path: Path) -> Path:
             pdf.set_font(F, "B", 15)
             pdf.set_xy(20, 92)
             pdf.cell(0, 8, "2 Resultados")
-            # Ruled table
             pdf.set_font(F, size=10)
             data = [
                 ["Modelo", "Precisão", "Latência (ms)"],
@@ -95,7 +94,6 @@ def structured_pdf(path: Path) -> Path:
             pdf.set_font(F, size=11)
             pdf.set_xy(20, 34)
             pdf.multi_cell(170, 5.5, LOREM)
-            # Formula: E = mc² with a real superscript, and a sum with a subscript.
             y = 56
             if F == "U":
                 pdf.set_font(F, size=13)
@@ -110,7 +108,6 @@ def structured_pdf(path: Path) -> Path:
                 pdf.cell(12, 7, "(1)")
                 pdf.set_xy(80, y + 12)
                 pdf.cell(40, 7, "S = ∑ α · x ≤ β")
-            # Figure: an embedded raster image.
             from PIL import Image, ImageDraw
 
             img = Image.new("RGB", (240, 140), "white")
@@ -122,7 +119,6 @@ def structured_pdf(path: Path) -> Path:
             pdf.set_xy(55, 152)
             pdf.cell(0, 5, "Figura 1: Curva de desempenho.")
         if n == 3:
-            # Two columns of prose
             pdf.set_font(F, size=10)
             for col, x in enumerate((20, 110)):
                 pdf.set_xy(x, 25)
@@ -130,7 +126,6 @@ def structured_pdf(path: Path) -> Path:
                     f"Coluna {'esquerda' if col == 0 else 'direita'} começa aqui. " + LOREM + " "
                 ) * 2
                 pdf.multi_cell(80, 5, text)
-            # Unruled table (aligned columns, no borders)
             pdf.set_font(F, size=10)
             rows = [
                 ["País", "Capital", "População"],
@@ -157,7 +152,6 @@ def hard_cases_pdf(path: Path) -> Path:
     from PIL import Image, ImageDraw
 
     pdf, F = _pdf()
-    # p1 ---------------------------------------------------------------- booktabs
     pdf.add_page()
     pdf.set_font(F, size=10)
     pdf.set_xy(20, 20)
@@ -194,7 +188,6 @@ def hard_cases_pdf(path: Path) -> Path:
     pdf.set_xy(20, 82)
     pdf.multi_cell(170, 5, LOREM)
 
-    # p2 ---------------------------------------------------------------- chart
     pdf.add_page()
     pdf.set_font(F, size=10)
     pdf.set_xy(20, 20)
@@ -220,7 +213,7 @@ def hard_cases_pdf(path: Path) -> Path:
     pdf.set_draw_color(200, 60, 30)
     pdf.polyline([(x, y + 6) for x, y in pts[:-1]])
     pdf.set_draw_color(0, 0, 0)
-    pdf.rect(x0 + 5, y0 + 4, 40, 12)  # legend frame
+    pdf.rect(x0 + 5, y0 + 4, 40, 12)
     pdf.line(x0 + 7, y0 + 8, x0 + 13, y0 + 8)
     pdf.set_xy(x0 + 14, y0 + 6.5)
     pdf.cell(30, 3, "baseline + MSP")
@@ -233,29 +226,27 @@ def hard_cases_pdf(path: Path) -> Path:
     pdf.set_xy(20, 145)
     pdf.multi_cell(170, 5, LOREM)
 
-    # p3-4 -------------------------------------------------------------- report
     logo = Image.new("RGB", (120, 60), "white")
     ImageDraw.Draw(logo).ellipse([5, 5, 55, 55], fill=(20, 80, 180))
     for page in (3, 4):
         pdf.add_page()
         pdf.image(logo, x=20, y=10, w=30)
         pdf.set_line_width(0.3)
-        pdf.line(20, 28, 190, 28)  # rule under the header, same width as the tables
+        pdf.line(20, 28, 190, 28)
         pdf.set_font(F, size=11)
         y = 34
         if page == 3 and F == "U":
-            # TeX (OT1) draws accents as separate glyphs over/under the letter.
             base = y + 5
             x = 20.0
             for piece in ("Teoria da Computa", "c", "a", "o e M", "a", "quinas"):
                 pdf.text(x, base, piece)
                 wd = pdf.get_string_width(piece)
                 if piece == "c":
-                    pdf.text(x + wd * 0.25, base + 0.3, "¸")  # cedilla under the c
+                    pdf.text(x + wd * 0.25, base + 0.3, "¸")
                 elif piece == "a" and x < 60:
-                    pdf.text(x + wd * 0.15, base - 0.6, "˜")  # tilde over the a
+                    pdf.text(x + wd * 0.15, base - 0.6, "˜")
                 elif piece == "a":
-                    pdf.text(x + wd * 0.3, base - 0.5, "´")  # acute over the a
+                    pdf.text(x + wd * 0.3, base - 0.5, "´")
                 x += wd
             y += 10
         pdf.set_xy(20, y)
@@ -290,8 +281,6 @@ def hard_cases_pdf(path: Path) -> Path:
                     x += wd
             ty += hgt
         if page == 4:
-            # A second table of the same width further down, with a heading and a chart image
-            # between them (Word report: "9 - Gráfico de Gantt"): two tables, not one.
             pdf.set_xy(20, ty + 6)
             pdf.cell(0, 6, "9 - Gráfico de Gantt")
             gantt = Image.new("RGB", (300, 80), "white")
@@ -306,16 +295,13 @@ def hard_cases_pdf(path: Path) -> Path:
                 ["Custos de APIs", "Baixa", "Médio", "Alternativas"],
             ]:
                 x = 20
-                for text, wd in zip(row, (55, 40, 30, 45), strict=True):  # text fits any font
+                for text, wd in zip(row, (55, 40, 30, 45), strict=True):
                     pdf.rect(x, ty, wd, 6)
                     pdf.set_xy(x, ty)
                     pdf.cell(wd, 6, text)
                     x += wd
                 ty += 6
 
-    # p5 ---------------------------------------------------------------- paper page
-    # booktabs table whose cells wrap over several lines (rows set apart by extra space),
-    # then a scatter plot with a long axis title and a legend of markers under it.
     pdf.add_page()
     pdf.set_font(F, size=9)
     pdf.set_line_width(0.5)
@@ -346,7 +332,7 @@ def hard_cases_pdf(path: Path) -> Path:
         for x, lines in zip(xs, row, strict=True):
             for k, ln in enumerate(lines):
                 pdf.text(x, y + k * 3.6, ln)
-        y += max(len(c) for c in row) * 3.6 + 2.6  # extra space between logical rows
+        y += max(len(c) for c in row) * 3.6 + 2.6
     pdf.set_line_width(0.5)
     pdf.line(20, y - 1.5, 190, y - 1.5)
 
@@ -409,12 +395,12 @@ def declaration_pdf(path: Path) -> Path:
         "ingressou nesta Universidade em **2023.1** e encontra-se regularmente vinculada ao "
         "curso de graduação de **CIÊNCIA DA COMPUTAÇÃO**, turno **INTEGRAL**."
     )
-    pdf.multi_cell(160, 8, text, align="J", markdown=True)  # 1.5 line spacing
+    pdf.multi_cell(160, 8, text, align="J", markdown=True)
     y = pdf.get_y() + 2
     pdf.text(25, y, "Situação do vínculo: (X) Matriculada em disciplinas")
     for k, option in enumerate(["( ) Matrícula trancada", "( ) Participante de mobilidade"]):
         yy = y + 7 * (k + 1)
-        pdf.set_text_color(255, 255, 255)  # invisible prefix used only to align the option
+        pdf.set_text_color(255, 255, 255)
         pdf.text(25, yy, "Situação do vínculo: (X)")
         pdf.set_text_color(0, 0, 0)
         pdf.text(25 + pdf.get_string_width("Situação do vínculo: "), yy, option)
@@ -448,32 +434,29 @@ def exam_pdf(path: Path) -> Path:
     pdf.set_font(F, "B", size)
     pdf.text(20, 20, "Questão nº 1")
     x = run(20, 30, "Um cone tem volume igual a 64 cm")
-    x = run(x, 28.4, "3", size * 0.9)  # exponent: 90 % of the size, raised
+    x = run(x, 28.4, "3", size * 0.9)
     x = run(x, 30, " e a circunferência x")
     x = run(x, 28.4, "2", size * 0.9)
     x = run(x, 30, " + y")
     x = run(x, 28.4, "2", size * 0.9)
     run(x, 30, " = 4 corta o eixo. Então a razão e a medida são")
 
-    # a) a stacked fraction: 5 over 12, with its rule
     run(20, 46, "a)")
     width = pdf.get_string_width("12")
     pdf.text(30 + (width - pdf.get_string_width("5")) / 2, 43.2, "5")
     pdf.line(29.6, 44.4, 30.4 + width, 44.4)
     pdf.text(30, 49.2, "12")
 
-    # b) 10√2: the root sign is three strokes and a bar over the radicand
     run(20, 60, "b)")
     x = run(30, 60, "10")
     top, bottom = 56.2, 60.6
-    pdf.line(x + 0.1, 58.6, x + 0.7, 58.3)  # the tick
-    pdf.line(x + 0.7, 58.3, x + 1.5, bottom)  # down
-    pdf.line(x + 1.5, bottom, x + 2.4, top)  # up
+    pdf.line(x + 0.1, 58.6, x + 0.7, 58.3)
+    pdf.line(x + 0.7, 58.3, x + 1.5, bottom)
+    pdf.line(x + 1.5, bottom, x + 2.4, top)
     radicand = x + 2.6
-    pdf.line(x + 2.4, top, radicand + pdf.get_string_width("2") + 0.3, top)  # the bar
+    pdf.line(x + 2.4, top, radicand + pdf.get_string_width("2") + 0.3, top)
     run(radicand, 60, "2")
 
-    # c) chemistry: indices lowered, the state of matter in the index too
     run(20, 72, "c)")
     x = run(30, 72, "CO")
     x = run(x, 73.4, "2(g)", size * 0.9)
@@ -482,7 +465,6 @@ def exam_pdf(path: Path) -> Path:
     x = run(x, 72, "O")
     run(x, 73.4, "(l)", size * 0.9)
 
-    # d) e): powers of ten, one option per line with no space between the lines
     for k, (mark, a, p, b, q) in enumerate(
         (("d)", "1,035", "9", "5,5", "7"), ("e)", "5,000", "3", "1,0", "6"))
     ):
@@ -493,12 +475,10 @@ def exam_pdf(path: Path) -> Path:
         x = run(x, y, f" e {b}·10")
         run(x, y - 1.6, q, size * 0.9)
 
-    # A sentence of given values, with an exponent and as many "=" as a formula has.
     x = run(20, 104, "Dados: massas molares (g·mol")
     x = run(x, 102.4, "-1", size * 0.9)
     run(x, 104, ") H = 1, C = 12, N = 14, O = 16")
 
-    # Two reactions, one under the other: two equations.
     for k, (left, right) in enumerate((("MnO", " + C → MnO + CO"), ("2 MnO + C → 2 Mn + CO", ""))):
         y = 116 + 6 * k
         x = run(40, y, left)
@@ -507,7 +487,6 @@ def exam_pdf(path: Path) -> Path:
         if right:
             run(x, y + 1.4, "2", size * 0.9)
 
-    # A root inside a framed note: the frame's bottom edge is not a box closing the radicand.
     pdf.rect(18, 130, 120, 10)
     x = run(20, 137, "Considere: ")
     top, bottom = 133.2, 137.6

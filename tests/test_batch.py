@@ -27,7 +27,6 @@ def doc(structured_pdf):
     return extract(structured_pdf, tika=False)
 
 
-# ----------------------------------------------------------------------------- batch
 def test_batch_writes_dataset(folder, tmp_path):
     out = tmp_path / "dataset"
     summary = run_batch(folder, out, options=NO_TIKA)
@@ -79,17 +78,14 @@ def test_batch_cli(folder, tmp_path, capsys):
     assert main(["batch", str(tmp_path / "vazia"), "-o", str(out)]) == 2
 
 
-# ----------------------------------------------------------------------------- chunks
 def test_chunks_follow_the_structure(doc):
     chunks = chunk_document(doc, document="a.pdf", max_chars=400)
     assert [c["id"] for c in chunks] == [f"a.pdf#{n}" for n in range(len(chunks))]
     tables = [c for c in chunks if c["type"] == "table"]
     assert len(tables) == 2
-    # The table carries its caption, and the caption is not repeated as text.
     assert tables[0]["text"].startswith("Tabela 1: Comparação entre modelos.\n\n| Modelo |")
     assert sum("Tabela 1:" in c["text"] for c in chunks) == 1
     assert tables[0]["headings"] == ["Extração Estruturada", "2 Resultados"]
-    # A chunk never crosses a heading: at most one, and at its top.
     for c in chunks:
         assert c["text"].count("\n## ") == 0 and c["chars"] == len(c["text"])
     intro = chunks[0]
@@ -105,7 +101,6 @@ def test_chunk_size_is_respected(doc):
     assert "E = mc" in text and "Coluna direita começa aqui" in text
 
 
-# ----------------------------------------------------------------------------- fidelity
 def test_clean_document_passes(doc, structured_pdf):
     report = assess(doc, reference_text(structured_pdf))
     assert report.status == "ok" and report.score == 1 and not report.issues
@@ -119,15 +114,15 @@ def test_fidelity_finds_what_is_wrong(structured_pdf):
     reference = reference_text(structured_pdf)
     first, second, third = doc.pages
 
-    first.blocks = [b for b in first.blocks if b.type != "paragraph"]  # text gone
+    first.blocks = [b for b in first.blocks if b.type != "paragraph"]
     two = [b for b in second.blocks if b.type in ("heading", "paragraph")]
     i, j = second.blocks.index(two[0]), second.blocks.index(two[1])
-    second.blocks[i], second.blocks[j] = second.blocks[j], second.blocks[i]  # read upwards
+    second.blocks[i], second.blocks[j] = second.blocks[j], second.blocks[i]
     for b in second.blocks:
         if b.type == "formula":
             b.latex = None
     third.blocks = [b for b in third.blocks if b.type != "table"]
-    first.blocks = [b for b in first.blocks if b.type != "table"]  # its caption stays
+    first.blocks = [b for b in first.blocks if b.type != "table"]
 
     report = assess(doc, reference)
     found = {i.code: i for i in report.issues}

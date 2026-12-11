@@ -29,16 +29,15 @@ from .layout import _caption_text
 from .model import Block, Document, Page
 
 SIGNALS = ("text", "reading_order", "tables", "figures", "formulas")
-# How much each signal weighs in the document score (renormalised over the ones that apply).
 _WEIGHTS = {"text": 0.4, "reading_order": 0.2, "tables": 0.15, "figures": 0.1, "formulas": 0.15}
 
-TEXT_ERROR, TEXT_WARNING = 0.80, 0.95  # share of the page's words found in the output
-TEXT_MIN = 200  # characters of text on a page before its share means anything
-ORDER_ERROR = 0.10  # share of block-to-block steps that go backwards
-GARBLED_ERROR, GARBLED_WARNING = 0.05, 0.005  # share of characters with no Unicode value
+TEXT_ERROR, TEXT_WARNING = 0.80, 0.95
+TEXT_MIN = 200
+ORDER_ERROR = 0.10
+GARBLED_ERROR, GARBLED_WARNING = 0.05, 0.005
 
 _TOKEN = re.compile(r"[^\W_]+")
-_SCRIPTS = re.compile("([\u00b2\u00b3\u00b9\u2070-\u209f]+)")  # super- and subscript characters
+_SCRIPTS = re.compile("([\u00b2\u00b3\u00b9\u2070-\u209f]+)")
 _TABLE_CAPTION = re.compile(r"^(tab(ela|le)?|quadro)\b", re.IGNORECASE)
 _FIGURE_CAPTION = re.compile(r"^(fig(ura|ure)?|gr[aá]fico|chart)\b", re.IGNORECASE)
 
@@ -64,7 +63,7 @@ class Signal:
 @dataclass
 class Issue:
     code: str
-    severity: str  # "warning" | "error"
+    severity: str
     message: str
     count: int = 0
     pages: list[int] = field(default_factory=list)
@@ -81,7 +80,7 @@ class Issue:
 
 @dataclass
 class Fidelity:
-    status: str  # "ok" | "warning" | "error"
+    status: str
     score: float | None
     signals: dict[str, Signal]
     issues: list[Issue]
@@ -108,7 +107,6 @@ class _Issues:
             issue.pages.append(page)
 
 
-# ----------------------------------------------------------------------------- reference text
 def reference_text(
     source, password: str | None = None, pages: list[int] | None = None
 ) -> dict[int, str]:
@@ -131,7 +129,6 @@ def reference_text(
 
 def _fold(text: str) -> str:
     """Case, accents and ligatures out of the way: "ﬁ" = "fi", "´e" = "é" = "e"."""
-    # An exponent is a number of its own: "10⁹" is "10" and "9", as the PDF has them.
     text = unicodedata.normalize("NFKD", _SCRIPTS.sub(r" \1 ", text))
     return "".join(c for c in text if not unicodedata.combining(c)).casefold()
 
@@ -149,9 +146,6 @@ def _coverage(reference: str, output: str) -> tuple[int, int]:
     """(characters of the reference's words found in the output, characters in those words)."""
     out = _fold(output)
     have = Counter(_TOKEN.findall(out))
-    # Without separators: a word hyphenated at a line end, or split by an accent drawn as
-    # its own glyph, is still there — and so is "10⁹" read as "109". Not for short numbers:
-    # "30" is inside too many other things, and the cells of a lost table would all be "found".
     stream = "".join(_TOKEN.findall(out))
     matched = total = 0
     for token in _TOKEN.findall(_fold(reference)):
@@ -170,7 +164,6 @@ def _garbled(text: str) -> int:
     return sum(1 for c in text if c == "�" or "" <= c <= "" or (c < " " and c not in "\n\t"))
 
 
-# ----------------------------------------------------------------------------- geometry
 def _backwards(a: Block, b: Block) -> bool:
     """`b` is read after `a` but sits wholly above it in the same column."""
     if b.bbox[3] > a.bbox[1] + 2:
@@ -216,7 +209,6 @@ def _table_problem(rows: list[list[str]] | None) -> bool:
     return sum(1 for c in cells if not c.strip()) > len(cells) * 0.5
 
 
-# ----------------------------------------------------------------------------- assessment
 def assess(doc: Document, reference: dict[int, str] | None = None) -> Fidelity:
     """Check `doc` against itself and, when given, against the source's raw page text
     (`reference_text()`; PDFs only)."""

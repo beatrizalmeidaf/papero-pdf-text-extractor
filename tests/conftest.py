@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 from fpdf import FPDF
 
-sys.path.insert(0, str(Path(__file__).parent))  # tests/fixtures.py
+sys.path.insert(0, str(Path(__file__).parent))
 
 BODY = (
     "O Art. 5 da Constituição de 1988 garante direitos fundamentais. "

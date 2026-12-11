@@ -12,7 +12,6 @@ def exam(tmp_path_factory):
     return extract(exam_pdf(tmp_path_factory.mktemp("exam") / "exam.pdf"), tika=False)
 
 
-# ----------------------------------------------------------------- finding the math
 def test_math_set_in_the_text_font_is_found():
     assert inline_latex("Se tg x − cotg x = 1, então o valor de tg 2x é") == (
         r"Se ${tg} x - {cotg} x = 1$, "
@@ -28,15 +27,12 @@ def test_math_set_in_the_text_font_is_found():
         ("√(h² − d²)", r"$\sqrt{h^2 - d^2}$"),
         ("CO₂(g) + H₂O(l)", r"${CO}_{2}(g) + {H}_{2}O(l)$"),
         ("f(x) = log x + 2, com x ∈ ℝ", r"$f(x) = \log x + 2$, com $x \in \mathbb{R}$"),
-        # Letters together are a product, unless they are a name: a function, a unit, an element.
         (
             "Se f (x) = ax² + bx + c é tal que f (2) = 8 e f (3) = 15, então",
             "Se $f (x) = ax^2 + bx + c$ é tal que $f (2) = 8$ e $f (3) = 15$, então",
         ),
         ("E = mc² para 2 mol de Mn", r"$E = mc^2$ para 2 mol de Mn"),
-        # Each value on its own: the comma between them is prose.
         ("H = 1, C = 12 e Ar = 40", r"$H = 1$, $C = 12$ e ${Ar} = 40$"),
-        # A bracket that opens before the math stays out of it.
         ("(veja x = 2)", "(veja $x = 2$)"),
         ("(g·mol⁻¹) Mn = 55", r"$(g\cdot {mol}^{-1})$ ${Mn} = 55$"),
     ],
@@ -49,9 +45,9 @@ def test_stretches_of_math(text, expected):
     "text",
     [
         "O Art. 5 da Constituição de 1988 garante direitos. Em 2023 foram 42 casos.",
-        "A tabela (a) e o item 2 - veja a página 10.",  # a dash, a letter in brackets
-        "x e y são os lados, a e b os ângulos.",  # letters, but nothing done with them
-        "the method¹ uses a log file and max 3 items",  # a note mark, a word that is a function
+        "A tabela (a) e o item 2 - veja a página 10.",
+        "x e y são os lados, a e b os ângulos.",
+        "the method¹ uses a log file and max 3 items",
         "custa R$ 50,00 ou 20% do total",
     ],
 )
@@ -69,7 +65,6 @@ def test_latexify():
     assert latexify("sen 30° ≤ α") == r"{sen} 30^{\circ} \leq \alpha"
 
 
-# ----------------------------------------------------------------- in the outputs
 def test_markdown_and_text_with_latex_math(exam):
     md = exam.to_markdown(math="latex")
     assert r"igual a $64 {cm}^{3}$ e a circunferência $x^2 + y^2 = 4$ corta" in md

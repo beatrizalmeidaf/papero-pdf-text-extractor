@@ -82,7 +82,7 @@ def test_figure_with_caption_and_crop(doc):
 
 def test_bboxes_are_top_left_points(doc):
     heading = next(doc.blocks("heading"))
-    assert heading.bbox[1] < 100  # near the top of an A4 page (842 pt tall)
+    assert heading.bbox[1] < 100
     assert all(0 <= b.bbox[0] <= b.bbox[2] <= 596 for b in doc.blocks() if b.bbox)
 
 
@@ -115,16 +115,15 @@ def test_markdown_table_escaping():
 
 
 def test_symbol_normalization():
-    assert normalize_char(chr(0xF0B7)) == "•"  # Symbol-font bullet
+    assert normalize_char(chr(0xF0B7)) == "•"
     assert normalize_char(chr(0xF06C), "Wingdings") == "●"
     assert normalize_char(chr(0xF06C), "Symbol") == "λ"
-    assert normalize_char(chr(0xF044), "Symbol") == "Δ"  # uppercase letters line up too
+    assert normalize_char(chr(0xF044), "Symbol") == "Δ"
     assert normalize_char(chr(0xF057), "Symbol") == "Ω"
     assert normalize_char(chr(0xFB01)) == "fi"
     assert latex_escape("∑ α ≤ x") == r"\sum \alpha \leq x"
 
 
-# ----------------------------------------------------------------------------- regressions
 @pytest.fixture(scope="module")
 def hard(tmp_path_factory):
     from fixtures import hard_cases_pdf
@@ -145,7 +144,7 @@ def test_booktabs_table_keeps_every_column(hard):
         "Intent",
         "Ruling",
     ]
-    assert rows[2][:4] == ["Congelado", "MSP", "0,014", "0,217"]  # numbers never cut in two
+    assert rows[2][:4] == ["Congelado", "MSP", "0,014", "0,217"]
     assert all(len(r) == 9 for r in rows)
 
 
@@ -162,7 +161,7 @@ def test_page_header_rule_does_not_swallow_paragraphs(hard):
     page = hard.pages[2]
     table = next(b for b in page.blocks if b.type == "table")
     assert table.rows[0] == ["Tarefa", "Duração", "Início", "Responsável"]
-    assert table.rows[3][0] == "Definição, etapas e\ndocumentação do projeto"  # multi-line cell
+    assert table.rows[3][0] == "Definição, etapas e\ndocumentação do projeto"
     assert len(table.rows) == 5
     assert not any("estruturada" in c for r in table.rows for c in r)
 
@@ -175,9 +174,7 @@ def test_tex_accents_are_composed(hard):
 def test_repeated_logo_is_page_furniture(hard):
     logos = [b for p in hard.pages[2:] for b in p.blocks if b.bbox and b.bbox[1] < 40]
     assert logos and all(b.type == "header" for b in logos)
-    assert (
-        hard.to_markdown().split("Teoria")[1].count("<!-- figura") == 2
-    )  # Gantt + scatter plot, no logos
+    assert hard.to_markdown().split("Teoria")[1].count("<!-- figura") == 2
 
 
 def test_wrapped_list_item_without_hanging_indent(hard):
@@ -192,7 +189,6 @@ def test_two_tables_of_same_width_stay_apart(hard):
     assert page.blocks[-1].rows[0] == ["Risco", "Probabilidade", "Impacto", "Mitigação"]
 
 
-# ----------------------------------------------------------------------------- letters & forms
 @pytest.fixture(scope="module")
 def letter(tmp_path_factory):
     from fixtures import declaration_pdf
@@ -202,7 +198,7 @@ def letter(tmp_path_factory):
 
 def test_white_alignment_text_is_dropped(letter):
     texts = [b.text for b in letter.pages[0].blocks]
-    lines = [ln for t in texts for ln in t.splitlines()]  # one block or two: font metrics
+    lines = [ln for t in texts for ln in t.splitlines()]
     assert "( ) Matrícula trancada" in lines and "( ) Participante de mobilidade" in lines
     assert sum("Situação do vínculo" in t for t in texts) == 1
 
@@ -231,7 +227,6 @@ def test_intended_line_breaks_and_layout(letter):
     assert blocks[-1].align == "center" and blocks[-1].pt == 8.0
 
 
-# ----------------------------------------------------------------- drawn mathematics
 @pytest.fixture(scope="module")
 def exam(tmp_path_factory):
     from fixtures import exam_pdf
@@ -259,7 +254,7 @@ def test_stacked_fraction_is_read_as_a_fraction(exam):
 
 def test_root_sign_drawn_with_strokes(exam):
     assert _text_of(exam, "b)").endswith("10√2")
-    assert not any(b.type in ("table", "figure") for b in exam)  # its strokes are not a grid
+    assert not any(b.type in ("table", "figure") for b in exam)
 
 
 def test_chemical_indices_and_state_of_matter(exam):
@@ -267,9 +262,8 @@ def test_chemical_indices_and_state_of_matter(exam):
 
 
 def test_options_with_exponents_stay_one_per_line(exam):
-    # (As formulas, the two lines would run together into one block.)
     items = {b.marker: b.text for b in exam if b.type == "list_item"}
-    assert items["d)"] == "1,035·10⁹ e 5,5·10⁷"  # and the word gap after the exponent is kept
+    assert items["d)"] == "1,035·10⁹ e 5,5·10⁷"
     assert items["e)"] == "5,000·10³ e 1,0·10⁶"
     assert not any(b.type == "formula" and b.text[:2] in ("d)", "e)") for b in exam)
 
@@ -283,7 +277,6 @@ def test_root_inside_a_framed_note(exam):
     assert _text_of(exam, "Considere:") == "Considere: √2 = 1,4 é o valor usado"
 
 
-# ----------------------------------------------------------------- columns, TeX fonts
 def test_gutter_between_two_columns_despite_a_spanning_title():
     from papero_extract.columns import area_of, bands, columns
 
@@ -310,7 +303,7 @@ def test_tex_font_codes_without_tounicode():
 
     assert is_tex_producer("pdfTeX-1.40.21") and not is_tex_producer("Acrobat Distiller 11.0")
     assert tex_encoding("ABCDEF+CMMI10") == "oml" and tex_encoding("TimesNewRomanPSMT") == ""
-    assert tex_char(0x0F, "oml") == "ϵ"  # epsilon1: no Unicode name, comes as a control code
+    assert tex_char(0x0F, "oml") == "ϵ"
     assert tex_char(ord("h"), "oms") == "⟨" and tex_char(ord("6"), "oms") == NOT
-    assert tex_char(ord("{"), "oms") is None  # a real brace, already resolved by name
+    assert tex_char(ord("{"), "oms") is None
     assert tex_char(0x58, "omx") == "∑"

@@ -10,7 +10,6 @@ from papero_extract import extract  # noqa: E402
 from papero_extract.fidelity import assess, reference_text  # noqa: E402
 from papero_extract.mathtext import inline_latex  # noqa: E402
 
-# Text for the inline-math writer: what it must find, and what it must leave alone.
 MATH_SAMPLES = [
     "Se tg x − cotg x = 1, então o valor de tg 2x é",
     "Considerando o volume total de 1·10⁶ m³, as quantidades em mols são da ordem de",

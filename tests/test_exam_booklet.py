@@ -14,7 +14,7 @@ LINE = "Texto de apoio da questão com palavras suficientes para ocupar a coluna
 def _fraction(pdf, x: float, y: float, num: str, den: str) -> float:
     """A fraction drawn stacked: numerator, rule, denominator. Returns the x after it."""
     width = max(pdf.get_string_width(num), pdf.get_string_width(den))
-    em = pdf.font_size  # mm
+    em = pdf.font_size
     pdf.text(x + (width - pdf.get_string_width(num)) / 2, y - 0.66 * em, num)
     pdf.line(x - 0.4, y - 0.38 * em, x + width + 0.4, y - 0.38 * em)
     pdf.text(x + (width - pdf.get_string_width(den)) / 2, y + 0.76 * em, den)
@@ -27,12 +27,10 @@ def booklet_pdf(path):
     number = 1
     for page in range(1, 4):
         pdf.add_page()
-        # microprint strip down the gutter, rotated
         pdf.set_font(F, size=1.8)
         for k in range(40):
             with pdf.rotation(90, 105, 280 - k * 6.5):
                 pdf.text(105, 280 - k * 6.5, "ENEM2024ENEM2024")
-        # the printer's slug, under the visible page
         pdf.set_font(F, size=7)
         pdf.text(20, 300, f"prova.indd {page} 28/08/2024 16:10:59")
         for col, x in enumerate((15, 112)):
@@ -46,13 +44,15 @@ def booklet_pdf(path):
             if col == 0:
                 pdf.text(x, y, "A medida da área, em metro quadrado, é")
                 y += 5.5
-                for letter, option in zip("ABCDE", ("4,18.", "8,36.", "41,80.", "83,60.", "418,00.")):
+                for letter, option in zip(
+                    "ABCDE", ("4,18.", "8,36.", "41,80.", "83,60.", "418,00."), strict=True
+                ):
                     pdf.text(x, y, f"{letter} {option}")
                     y += 5.5
             else:
                 pdf.text(x, y, "A expressão que relaciona os valores é")
                 y += 8
-                for letter, (n, d) in zip("ABCDE", ("14", "12", "34", "32", "23")):
+                for letter, (n, d) in zip("ABCDE", ("14", "12", "34", "32", "23"), strict=True):
                     pdf.text(x, y, letter)
                     after = _fraction(pdf, x + 8, y, n, d)
                     pdf.text(after, y, "do total")
@@ -88,14 +88,12 @@ def test_columns_read_one_after_the_other_despite_the_strip(booklet):
 def test_question_headings_at_the_top_of_pages_are_kept(booklet):
     text = booklet.text
     assert all(f"QUESTÃO {n}" in text for n in range(1, 7))
-    # the footer, whose only moving number is the page's, is still furniture
     assert "CADERNO 7" not in booklet.to_markdown()
 
 
 def test_bare_lettered_options_are_items(booklet):
     items = [(b.marker, b.text) for b in booklet.pages[0].blocks if b.type == "list_item"]
     assert ("A", "4,18.") in items and ("E", "418,00.") in items
-    # "A medida…" opens the stem, it is not option A
     assert not any(t.startswith("medida") for _, t in items)
 
 
@@ -108,17 +106,17 @@ def test_options_in_pieces_are_not_a_table(booklet):
 def test_stacked_fraction_in_text_is_latex(booklet):
     md = booklet.to_markdown(math="latex")
     assert "\\frac{1}{4}" in md
-    assert "\\frac{3}{2}" in md  # an option set in pieces
-    assert "3 \\frac{1}{2}" in md or "3 $\\frac{1}{2}$" in md  # a mixed number
+    assert "\\frac{3}{2}" in md
+    assert "3 \\frac{1}{2}" in md or "3 $\\frac{1}{2}$" in md
     assert "3 1/2" in booklet.text and "31/2" not in booklet.text
 
 
 @pytest.mark.parametrize(
     ("by_page", "running"),
     [
-        ({1: (2, 7, 1), 2: (2, 2, 7), 3: (2, 7, 3)}, True),  # page number, left or right
-        ({4: (12,), 5: (12,), 6: (12,)}, True),  # "VOL. 12"
-        ({2: (117,), 5: (131,), 9: (148,)}, False),  # "QUESTÃO 117", "QUESTÃO 131"…
+        ({1: (2, 7, 1), 2: (2, 2, 7), 3: (2, 7, 3)}, True),
+        ({4: (12,), 5: (12,), 6: (12,)}, True),
+        ({2: (117,), 5: (131,), 9: (148,)}, False),
         ({1: (), 2: ()}, True),
     ],
 )

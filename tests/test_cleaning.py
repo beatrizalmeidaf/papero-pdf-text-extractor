@@ -17,7 +17,6 @@ def test_does_not_flag_regular_lines(line):
 
 
 def test_keeps_numbers_inside_text():
-    # Regression: v1 stripped every number at the end of any line.
     pages = ["Título\nO prazo é de 30\ndias corridos.\n1"]
     assert clean_pages(pages) == ["Título\nO prazo é de 30\ndias corridos."]
 

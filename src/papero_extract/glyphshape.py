@@ -9,7 +9,7 @@ parentheses (top, bottom and extension, stacked by the layout program).
 
 from __future__ import annotations
 
-Shape = str  # "+", "−", "=", "×", "·", "(", ")", "(~" / ")~" (a lower piece), "|" (an extension)
+Shape = str
 
 
 def classify(dark: list[list[bool]]) -> Shape | None:
@@ -30,25 +30,25 @@ def classify(dark: list[list[bool]]) -> Shape | None:
         return sum(r) / len(r) if r else None
 
     if w < 0.2 * h:
-        return "|"  # a straight extension piece
-    if h > 1.8 * w:  # a piece of a bracket (or a whole one)
+        return "|"
+    if h > 1.8 * w:
         top, mid, bot = mean_x(y0 + h // 10), mean_x((y0 + y1) // 2), mean_x(y1 - h // 10)
         if top is None or mid is None or bot is None:
             return None
         ends = (top + bot) / 2
         if abs(mid - ends) < 0.12 * w:
             return "|" if w < 0.35 * h else None
-        left = mid < ends  # bulges to the left: "("
-        lower = (top < bot) if left else (top > bot)  # the top end leans into the curve's inside
+        left = mid < ends
+        lower = (top < bot) if left else (top > bot)
         if abs(top - bot) < 0.25 * w:
-            lower = False  # a whole parenthesis
+            lower = False
         return ("(" if left else ")") + ("~" if lower else "")
 
     def runs(v: list[bool]) -> int:
         return sum(1 for i, d in enumerate(v) if d and (i == 0 or not v[i - 1]))
 
     cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
-    if w > 1.8 * h:  # one, two or three bars
+    if w > 1.8 * h:
         n = runs([dark[y][cx] for y in range(y0, y1 + 1)])
         return {1: "−", 2: "=", 3: "≡"}.get(n)
     full_row = len(row(cy)) >= 0.8 * w
@@ -82,10 +82,10 @@ def classify(dark: list[list[bool]]) -> Shape | None:
 def render_shape(page, box: tuple[float, float, float, float], scale: float = 12) -> Shape | None:
     """Render `box` (PDF page space: left, bottom, right, top) and classify the ink in it."""
     cl, cb, cr, ct = page.get_cropbox()
-    l, b, r, t = box
+    x0, b, r, t = box
     pad = 0.15
-    margins = (l - pad - cl, b - pad - cb, cr - r - pad, ct - t - pad)
-    if min(margins) < 0 or r - l <= 0 or t - b <= 0:
+    margins = (x0 - pad - cl, b - pad - cb, cr - r - pad, ct - t - pad)
+    if min(margins) < 0 or r - x0 <= 0 or t - b <= 0:
         return None
     img = page.render(scale=scale, crop=margins).to_pil().convert("L")
     width, height = img.size

@@ -12,7 +12,7 @@ import re
 from collections import Counter
 from dataclasses import dataclass
 
-EDGE_LINES = 2  # how many non-empty lines at the top/bottom of a page count as "edge"
+EDGE_LINES = 2
 
 _ROMAN = r"m{0,3}(?:cm|cd|d?c{0,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})"
 _PAGE_NUMBER = re.compile(
@@ -26,8 +26,6 @@ _PAGE_NUMBER = re.compile(
     re.IGNORECASE | re.VERBOSE,
 )
 _CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\uffff]")
-# PDFium replaces an end-of-line hyphenation ("exem-\nplo") with a marker char
-# and joins the word: "exem\x02plo" (or U+FFFE, depending on the call).
 _PDFIUM_HYPHEN = re.compile(r"[\x02\ufffe]")
 _HYPHEN_BREAK = re.compile(r"(\w)[-\u00ad]\n(?=[a-zà-ÿ])")
 _MANY_BLANK_LINES = re.compile(r"\n{3,}")

@@ -18,13 +18,9 @@ if TYPE_CHECKING:
     from .model import Document
 
 ImageMode = Literal["ref", "embed", "none"]
-# How math in running text is written: as it reads ("x² + 1 = 0") or as LaTeX ("$x^{2} + 1 = 0$").
-# "latex-inline": LaTeX too, with the formulas set apart written as `$…$` on their own line (the
-# way hand-typed question banks do it) instead of `$$…$$`.
 MathMode = Literal["unicode", "latex", "latex-inline"]
 
 
-# ----------------------------------------------------------------------------- text
 def blocks_to_text(blocks: Iterable[Block], math: MathMode = "unicode") -> str:
     latex = math != "unicode"
     fence = "$" if math == "latex-inline" else "$$"
@@ -37,7 +33,9 @@ def blocks_to_text(blocks: Iterable[Block], math: MathMode = "unicode") -> str:
             parts.append("  " * (b.level or 0) + f"{b.marker or '-'} {text}")
         elif b.type == "formula":
             body = f"{fence}{b.latex or b.text}{fence}" if latex else b.text
-            parts.append((f"{b.marker} " if b.marker else "") + body + (f"  {b.number}" if b.number else ""))
+            parts.append(
+                (f"{b.marker} " if b.marker else "") + body + (f"  {b.number}" if b.number else "")
+            )
         elif text:
             parts.append(text)
     return "\n\n".join(p for p in parts if p.strip())
@@ -50,7 +48,6 @@ def to_text(doc: Document, *, math: MathMode = "unicode") -> str:
     return _unmarked("\n\n".join(t for t in pages if t.strip()))
 
 
-# ----------------------------------------------------------------------------- markdown
 def _md_cell(text: str) -> str:
     return text.replace("|", "\\|").replace("\n", "<br>").strip()
 
@@ -73,7 +70,7 @@ def _image_md(b: Block, images: ImageMode, alt: str) -> str | None:
     return f"![{alt}](images/{b.image.name})"
 
 
-_MD_LIST = re.compile(r"\s*(-|\d+[.)]) ")  # what Markdown reads as a list item
+_MD_LIST = re.compile(r"\s*(-|\d+[.)]) ")
 _NUMBER = re.compile(r"^[-+−]?[\d.,%]+$")
 
 
@@ -123,15 +120,15 @@ def md_inline(b: Block, math: MathMode = "unicode") -> str:
     return "".join(out).replace("\n", "  \n")
 
 
-_HOLD = 0xE100  # private-use placeholders for stacked fractions while the math is found
+_HOLD = 0xE100
 
 
 def _md_inline_latex(b: Block) -> str:
     """The block with its math as `$…$` (exponents and indices inside it), bold and italic
     kept on the words around."""
     text = ""
-    looks: list[tuple[bool, bool]] = []  # (bold, italic) of each character
-    stacked: list[str] = []  # LaTeX of the stacked fractions, each held by one placeholder
+    looks: list[tuple[bool, bool]] = []
+    stacked: list[str] = []
     for r in b.runs or [{"text": b.text}]:
         t = r["text"]
         if r.get("latex"):
@@ -211,11 +208,10 @@ def block_markdown(
             marker = "-"
         return "  " * (b.level or 0) + f"{marker} {md_inline(b, math)}"
     if t == "table" and b.rows:
-        # The crop of the table stays in JSON/ZIP: repeating it here would duplicate the table.
         return md_table(b.rows)
     if t == "formula":
         latex = b.latex or b.text
-        if b.marker:  # an option that is a formula: "A $…$", on its line like the others
+        if b.marker:
             return f"{b.marker} ${latex}$"
         if math == "latex-inline":
             return f"${latex}$" + (f"  {b.number}" if b.number else "")
@@ -259,12 +255,15 @@ def to_markdown(
             md = block_markdown(b, images, math, figure_text)
             if not md.strip():
                 continue
-            # Consecutive list items stay tight. "a) …" is not a list to Markdown, which would
-            # run such lines together: they end in a hard break.
             if prev is not None and prev.type == "list_item" and b.type == "list_item" and out:
                 out[-1] += ("\n" if _MD_LIST.match(md) else "  \n") + md
-            elif prev is not None and b.type == "figure" and _OPTION_LETTER.fullmatch(prev.text or "") and out:
-                out[-1] += " " + md  # an option that is a drawing: "A ![figura](…)"
+            elif (
+                prev is not None
+                and b.type == "figure"
+                and _OPTION_LETTER.fullmatch(prev.text or "")
+                and out
+            ):
+                out[-1] += " " + md
             else:
                 out.append(md)
             prev = b
@@ -279,7 +278,6 @@ def _unmarked(text: str) -> str:
     return text.replace("\u2044", "/").replace("\u2063", "").replace("\u2064", "")
 
 
-# ----------------------------------------------------------------------------- html
 _HTML_STYLE = """
 body{font:16px/1.6 system-ui,sans-serif;max-width:52rem;margin:2rem auto;padding:0 1rem;
 color:#1f2328}
@@ -356,7 +354,6 @@ def to_html(doc: Document, *, images: ImageMode = "embed", title: str | None = N
         )
         blocks = [b for b in page.blocks if b.type not in FURNITURE]
         captions = {b.text for b in blocks if b.type == "caption"}
-        # Two columns on the page stay two columns: each multi-column band is a grid.
         for band in bands(blocks):
             cols = [
                 [block_html(b, images, b.caption not in captions) for b in c]
@@ -375,7 +372,6 @@ def to_html(doc: Document, *, images: ImageMode = "embed", title: str | None = N
     return "\n".join(parts)
 
 
-# ----------------------------------------------------------------------------- csv
 def tables_csv(doc: Document) -> str:
     """Every table, separated by a blank line and a `# página N, tabela K` comment row."""
     buf = io.StringIO()

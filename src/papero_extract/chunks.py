@@ -20,13 +20,13 @@ def chunk_document(
     doc: Document, *, document: str = "", max_chars: int = 1500, math: str = "unicode"
 ) -> list[dict]:
     chunks: list[dict] = []
-    headings: list[tuple[int, str]] = []  # (level, text) of the section we are in
+    headings: list[tuple[int, str]] = []
     parts: list[str] = []
     blocks: list[str] = []
     pages: list[int] = []
     size = 0
-    body = False  # something under the heading
-    last = ""  # type of the previous block in `parts`
+    body = False
+    last = ""
 
     def emit(kind: str, text: str, ids: list[str], on: list[int]) -> None:
         chunks.append(
@@ -45,7 +45,6 @@ def chunk_document(
 
     def flush() -> None:
         nonlocal parts, blocks, pages, size, body, last
-        # A heading with nothing under it is not worth a chunk: it is in the next one's path.
         if body:
             emit("text", "\n\n".join(parts), blocks, pages)
         parts, blocks, pages, size, body, last = [], [], [], 0, False, ""
@@ -66,16 +65,15 @@ def chunk_document(
                 emit("table", text, [b.id], [page.number])
                 continue
             elif b.type == "caption" and b.text in linked:
-                continue  # already at the top of its table's chunk
+                continue
             if b.type == "figure":
-                text = "\n".join(figure_words(b.text))  # legend and axis titles, for search
+                text = "\n".join(figure_words(b.text))
             else:
                 text = block_markdown(b, "none", math)
             if not text.strip():
                 continue
             if size and size + len(text) > max_chars:
                 flush()
-            # Consecutive list items stay tight, as in the Markdown export.
             if b.type == "list_item" and last == "list_item":
                 parts[-1] += "\n" + text
             else:

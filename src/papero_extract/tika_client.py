@@ -28,9 +28,7 @@ import requests
 log = logging.getLogger("papero_extract.tika")
 
 DEFAULT_URL = "http://127.0.0.1:9998"
-# JVM flags for a short-request server: class-data sharing for startup, throughput GC.
 DEFAULT_JAVA_OPTS = "-Xshare:auto -XX:+UseParallelGC"
-# Smallest valid PDF with one line of text — used to JIT-warm the PDF parser.
 _WARMUP_PDF = (
     b"%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n"
     b"2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n"
@@ -64,10 +62,8 @@ class TikaClient:
         self._process: subprocess.Popen | None = None
         self._ready = False
 
-    # ------------------------------------------------------------------ lifecycle
     @property
     def session(self) -> requests.Session:
-        # requests.Session isn't guaranteed thread-safe: one per thread, all keep-alive.
         s = getattr(self._local, "session", None)
         if s is None:
             s = self._local.session = requests.Session()
@@ -134,7 +130,6 @@ class TikaClient:
         self._process = None
         self._ready = False
 
-    # ------------------------------------------------------------------ requests
     def parse(
         self,
         data: bytes,
@@ -177,7 +172,6 @@ class TikaClient:
                 f"{self.url}/tika", data=data, headers=headers, timeout=self.timeout
             )
         except requests.ConnectionError:
-            # Server died or keep-alive socket went stale: reconnect once.
             self._ready = False
             self._local.session = None
             if not ensure:
@@ -196,7 +190,6 @@ def _find_or_download_jar() -> str:
     jar = os.environ.get("PTE_TIKA_JAR")
     if jar and os.path.isfile(jar):
         return jar
-    # Reuse the jar cached by tika-python (same version pinning, same checksum logic).
     from tika import tika as tk
 
     path = os.path.join(tk.TikaJarPath, "tika-server.jar")

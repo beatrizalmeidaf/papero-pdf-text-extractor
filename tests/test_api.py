@@ -119,9 +119,9 @@ def test_worker_crash_recovers():
         pool.start()
         try:
             with pytest.raises(ApiError) as exc:
-                await pool.run(os._exit, 1)  # simulate PDFium segfault
+                await pool.run(os._exit, 1)
             assert exc.value.code == "parser_crashed"
-            assert await pool.run(worker_warmup, 0) > 0  # pool was rebuilt
+            assert await pool.run(worker_warmup, 0) > 0
         finally:
             pool.stop()
 

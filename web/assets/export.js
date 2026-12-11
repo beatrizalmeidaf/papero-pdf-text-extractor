@@ -1,11 +1,9 @@
-// Renderers and file exporters for the document JSON — a port of src/papero_extract/render.py
-// plus XLSX/DOCX writers (plain OOXML zipped with JSZip, no heavy dependencies).
 
 import { bands } from "./columns.js";
 import { inlineLatex, latexify, mathSpans, scriptText } from "./mathtext.js";
 
 const FURNITURE = new Set(["header", "footer", "page_number"]);
-const BOM = String.fromCharCode(0xfeff); // lets Notepad/Excel detect UTF-8 (accents)
+const BOM = String.fromCharCode(0xfeff);
 const BULLET_CHARS = "•◦▪▫‣⁃●○■□–—*✓✔➢➤►▶·-";
 
 export const contentBlocks = (page) => page.blocks.filter((b) => !FURNITURE.has(b.type));
@@ -13,9 +11,6 @@ export const allBlocks = (doc) => doc.pages.flatMap((p) => p.blocks);
 export const tablesOf = (doc) => allBlocks(doc).filter((b) => b.type === "table" && b.rows);
 export const imagesOf = (doc) => allBlocks(doc).filter((b) => b.image && b.image.data);
 
-// ---------------------------------------------------------------- text
-// `math`: "unicode" (as it reads: "x² + 1 = 0") or "latex" ("$x^{2} + 1 = 0$"); "latex-inline"
-// also writes the formulas set apart as `$…$` (the way hand-typed question banks do it).
 export function blocksToText(blocks, math = "unicode") {
   const latex = math !== "unicode";
   const fence = math === "latex-inline" ? "$" : "$$";
@@ -33,7 +28,6 @@ export function blocksToText(blocks, math = "unicode") {
 export const toText = (doc, { math = "unicode" } = {}) =>
   unmarked(doc.pages.map((p) => blocksToText(contentBlocks(p), math)).filter((t) => t.trim()).join("\n\n"));
 
-// ---------------------------------------------------------------- markdown
 const mdCell = (t) => String(t).replace(/\|/g, "\\|").replace(/\n/g, "<br>").trim();
 export function mdTable(rows) {
   const width = Math.max(...rows.map((r) => r.length));
@@ -49,15 +43,12 @@ function imageMd(b, images, alt) {
   if (images === "embed" && b.image.data) return `![${alt}](data:${b.image.mime};base64,${b.image.data})`;
   return `![${alt}](images/${b.image.name})`;
 }
-// Words printed inside a figure (legend, axis titles) help search; bare tick values don't.
 export function figureWords(text) {
   return text
     .split("\n")
     .map((ln) => ln.split(/\s+/).filter((t) => t && !/^[-+−]?[\d.,%]+$/.test(t)).join(" "))
     .filter((ln) => /\p{L}/u.test(ln));
 }
-// Inline formatting as Markdown: **bold**, *italic*, <sup>/<sub>; markers hug the words.
-// **bold** / *italic* around the words, the spaces at either end left outside.
 function emphasis(text, bold, italic) {
   const [, lead, core, trail] = /^(\s*)([\s\S]*?)(\s*)$/.exec(text);
   if (!core) return text;
@@ -77,13 +68,11 @@ function mdInline(b, math = "unicode") {
     return lead + emphasis(t, r.bold, r.italic) + trail;
   }).join("").replace(/\n/g, "  \n");
 }
-// The block with its math as `$…$` (exponents and indices inside it), bold and italic kept on
-// the words around.
-const HOLD = 0xe100; // private-use placeholders for stacked fractions while the math is found
+const HOLD = 0xe100;
 function mdInlineLatex(b) {
   let text = "";
-  const looks = []; // "bold,italic" of each character
-  const stacked = []; // LaTeX of the stacked fractions, each held by one placeholder
+  const looks = [];
+  const stacked = [];
   for (const r of b.runs?.length ? b.runs : [{ text: b.text || "" }]) {
     let t = r.text;
     if (r.latex) {
@@ -147,7 +136,7 @@ export function blockMarkdown(b, images = "ref", math = "unicode", figureText = 
     case "table":
       return b.rows ? mdTable(b.rows) : b.text;
     case "formula": {
-      if (b.marker) return `${b.marker} $${b.latex || b.text}$`; // an option that is a formula
+      if (b.marker) return `${b.marker} $${b.latex || b.text}$`;
       if (math === "latex-inline") return `$${b.latex || b.text}$` + (b.number ? `  ${b.number}` : "");
       const tag = b.number ? ` \\tag{${b.number.replace(/[()]/g, "")}}` : "";
       return `$$\n${b.latex || b.text}${tag}\n$$`;
@@ -167,7 +156,6 @@ export function blockMarkdown(b, images = "ref", math = "unicode", figureText = 
       return mdInline(b, math);
   }
 }
-// `figureText: false` leaves out the words printed inside the figures (the image shows them).
 const OPTION_LETTER = /^\s*\(?[A-Ea-e][).]?\s*$/;
 
 export function toMarkdown(doc, { images = "ref", pageBreaks = false, math = "unicode", figureText = true } = {}) {
@@ -178,24 +166,19 @@ export function toMarkdown(doc, { images = "ref", pageBreaks = false, math = "un
     for (const b of contentBlocks(page)) {
       const md = blockMarkdown(b, images, math, figureText);
       if (!md.trim()) continue;
-      // Consecutive list items stay tight. "a) …" is not a list to Markdown, which would run
-      // such lines together: they end in a hard break.
       if (prev && prev.type === "list_item" && b.type === "list_item" && out.length) out[out.length - 1] += (/^\s*(-|[0-9]+[.)]) /.test(md) ? "\n" : "  \n") + md;
-      else if (prev && b.type === "figure" && OPTION_LETTER.test(prev.text || "") && out.length) out[out.length - 1] += " " + md; // an option that is a drawing
+      else if (prev && b.type === "figure" && OPTION_LETTER.test(prev.text || "") && out.length) out[out.length - 1] += " " + md;
       else out.push(md);
       prev = b;
     }
   });
   return unmarked(out.join("\n\n").trim()) + "\n";
 }
-// No marker of a stacked fraction is left in what is written: "1⁄2" reads "1/2".
 const unmarked = (text) => text.replace(/\u2044/g, "/").replace(/[\u2063\u2064]/g, "");
 
-// ---------------------------------------------------------------- html
 export const esc = (s) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
-// `ownCaption`: false when the caption is also a block of its own on the page.
 export function blockHtml(b, images = "embed", ownCaption = true) {
   const bbox = b.bbox ? b.bbox.map((v) => v.toFixed(1)).join(",") : "";
   const a = ` id="${esc(b.id)}" data-type="${b.type}" data-bbox="${bbox}"`;
@@ -236,7 +219,6 @@ figure{margin:1rem 0}figure img{max-width:100%}figcaption{color:#656d76;font-siz
 pre{background:#f6f8fa;padding:1rem;border-radius:6px;overflow-x:auto}
 .cols{display:grid;column-gap:1.75rem;align-items:start}.cols>div{min-width:0}
 @media(max-width:640px){.cols{display:block}}`;
-// Two columns on the page stay two columns: each multi-column band is a grid.
 function pageHtml(page, images) {
   const blocks = contentBlocks(page);
   const captions = new Set(blocks.filter((b) => b.type === "caption").map((b) => b.text));
@@ -255,7 +237,6 @@ export function toHtml(doc, { images = "embed", title } = {}) {
   return `<!doctype html>\n<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(t)}</title><style>${HTML_STYLE}</style></head><body>\n${pages}\n</body></html>\n`;
 }
 
-// ---------------------------------------------------------------- csv
 const csvCell = (v) => (/[",\n\r;]/.test(v) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
 export function tablesCsv(doc) {
   return tablesOf(doc)
@@ -267,7 +248,6 @@ export function tablesCsv(doc) {
     .join("\r\n\r\n");
 }
 
-// ---------------------------------------------------------------- json
 export function toJson(doc, { embedImages = true } = {}) {
   const copy = structuredClone(doc);
   copy.text = toText(doc);
@@ -276,7 +256,6 @@ export function toJson(doc, { embedImages = true } = {}) {
   return JSON.stringify(copy, null, 2);
 }
 
-// ---------------------------------------------------------------- xlsx (one sheet per table)
 const xmlEsc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "");
 const colName = (i) => { let s = ""; for (i++; i; i = Math.floor((i - 1) / 26)) s = String.fromCharCode(65 + ((i - 1) % 26)) + s; return s; };
 export async function toXlsx(doc) {
@@ -307,17 +286,9 @@ export async function toXlsx(doc) {
   return zip.generateAsync({ type: "blob", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
 }
 
-// ---------------------------------------------------------------- docx
-// Word export that keeps the page's look: page size and margins, alignment, indents, line
-// spacing, bold/italic/super/subscript runs with the real font and size, intended line
-// breaks, vertical spacing, page breaks, images at their size on the page, and blocks set
-// side by side (a logo next to a letterhead) as a borderless table.
-const TWIP = 20; // per point
-const EMU = 12700; // per point
+const TWIP = 20;
+const EMU = 12700;
 const JC = { left: "left", center: "center", right: "right", justify: "both" };
-// A font Word has, close to the one on the page: the PDF base fonts and the TeX / URW
-// families papers are set in. (An unknown name makes Word fall back to a wider font, and
-// the columns overflow.)
 function wordFont(name) {
   if (!name) return name;
   const n = name.toLowerCase().replace(/\s+/g, "");
@@ -331,9 +302,6 @@ function wordFont(name) {
 function docxRuns(b, extraProps = "") {
   const pt = b.style?.pt;
   const font = wordFont(b.style?.font);
-  // Running text is set a hair tighter (0.15 pt per letter, not visible): Word's line
-  // breaks differ from the page's by a word here and there, and a paragraph that gains a
-  // line pushes the page over.
   const tight = b.format?.leading ? '<w:spacing w:val="-3"/>' : "";
   const base = (b.style?.tracking ? `<w:spacing w:val="${Math.round(b.style.tracking * TWIP)}"/>` : tight) +
     (pt ? `<w:sz w:val="${Math.round(pt * 2)}"/><w:szCs w:val="${Math.round(pt * 2)}"/>` : "") +
@@ -353,7 +321,6 @@ function docxParaProps(b, before, style) {
   if (style) parts.push(`<w:pStyle w:val="${style}"/>`);
   const spacing = [`w:before="${Math.round(before * TWIP)}"`, 'w:after="0"'];
   if (f.line_spacing) spacing.push(`w:line="${Math.round(240 * f.line_spacing)}" w:lineRule="auto"`);
-  // Tight text: Word's "single" is looser than the page, and a column would overflow.
   else if (f.leading) spacing.push(`w:line="${Math.round(f.leading * TWIP)}" w:lineRule="exact"`);
   parts.push(`<w:spacing ${spacing.join(" ")}/>`);
   if (f.indent || f.first_line) {
@@ -374,15 +341,12 @@ export async function toDocx(doc) {
     const wPt = b.bbox ? b.bbox[2] - b.bbox[0] : img.width / 2;
     const hPt = b.bbox ? b.bbox[3] - b.bbox[1] : img.height / 2;
     const cx = Math.round(wPt * EMU), cy = Math.round(hPt * EMU);
-    const id = media.length - 1; // the image was just pushed: rImg{id} in the relationships
+    const id = media.length - 1;
     return `<w:r><w:drawing><wp:inline><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${id + 1}" name="${xmlEsc(img.name)}"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="${id + 1}" name="${xmlEsc(img.name)}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rImg${id}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`;
   };
 
-  // Captions that are blocks of their own: the figure/table must not print them again.
   const captions = new Set(allBlocks(doc).filter((b) => b.type === "caption").map((b) => b.text));
-  // The space above a table: a paragraph one point tall carrying it.
   const spacer = (before) => `<w:p><w:pPr><w:spacing w:before="${Math.round(Math.max(0, before - 1) * TWIP)}" w:after="0" w:line="20" w:lineRule="exact"/><w:rPr><w:sz w:val="2"/></w:rPr></w:pPr></w:p>`;
-  // One block -> one or more <w:p>/<w:tbl>, with `before` points of space above it.
   const blockXml = (b, before) => {
     switch (b.type) {
       case "heading": {
@@ -399,8 +363,6 @@ export async function toDocx(doc) {
         const width = Math.max(...b.rows.map((r) => r.length));
         const total = b.bbox ? Math.round((b.bbox[2] - b.bbox[0]) * TWIP) : 9000;
         const col = Math.round(total / width);
-        // Rows as tall as on the page (Word's own row height is looser), each line of a
-        // cell on the pitch the page had, in a size that fits it.
         const lineCount = (r) => Math.max(1, ...r.map((c) => String(c).split(String.fromCharCode(10)).length));
         const allLines = b.rows.reduce((n, r) => n + lineCount(r), 0);
         const pitch = b.bbox ? (b.bbox[3] - b.bbox[1]) / allLines : 0;
@@ -435,7 +397,6 @@ export async function toDocx(doc) {
     }
   };
 
-  // Page size and margins from the first page and the text area of all pages.
   const first = doc.pages[0] || { width: 595, height: 842, blocks: [] };
   const boxes = doc.pages.flatMap((p) => contentBlocks(p)).filter((b) => b.bbox).map((b) => b.bbox);
   const W = first.width || 595, H = first.height || 842;
@@ -444,20 +405,12 @@ export async function toDocx(doc) {
   const mLeft = margin(areaLeft);
   const mRight = boxes.length ? margin(W - Math.max(...boxes.map((b) => b[2]))) : 1134;
   const mTop = boxes.length ? margin(Math.min(...boxes.map((b) => b[1])) - 12) : 1134;
-  // Some room below the text: Word never breaks lines exactly as the page did, and a line
-  // or two too many should stay on the page instead of opening a new one.
   const below = boxes.length ? H - Math.max(...boxes.map((b) => b[3])) : 0;
   const mBottom = boxes.length ? margin(below - 12 - Math.min(40, below * 0.5)) : 1134;
-  // The language Word hyphenates in (the page hyphenated its lines too).
   const words = doc.pages.slice(0, 5).flatMap((p) => contentBlocks(p)).map((b) => b.text || "").join(" ").toLowerCase().split(/[^\p{L}]+/u);
   const count = (list) => words.filter((w) => list.includes(w)).length;
   const language = count(["the", "and", "of", "is", "that", "with", "for"]) > count(["de", "que", "não", "uma", "para", "com", "os", "em"]) ? "en-US" : "pt-BR";
 
-  // A run of blocks down one column, `left` being that column's left edge.
-  // Returns the bottom of the last block.
-  // `bottom` follows where Word's cursor really is: a paragraph is as tall as its lines
-  // (not as its glyph boxes), so each one is centred on the place it had on the page and
-  // the space before the next one absorbs the difference. Nothing piles up down the page.
   const TEXT = new Set(["paragraph", "heading", "list_item", "caption"]);
   const placed = (b) => {
     const top = b.bbox[1], h = b.bbox[3] - b.bbox[1];
@@ -472,7 +425,6 @@ export async function toDocx(doc) {
       const b = blocks[i];
       const [at, tall] = b.bbox ? placed(b) : [bottom + 6, 0];
       const before = Math.max(0, Math.min(H * 0.6, at - bottom));
-      // Blocks side by side (logo + letterhead, two signatures): a borderless table row.
       const row = [b];
       while (b.bbox && i + row.length < blocks.length) {
         const n = blocks[i + row.length];
@@ -485,7 +437,6 @@ export async function toDocx(doc) {
       }
       if (row.length > 1) {
         const x0 = row[0].bbox[0];
-        // Word adds ~5.4 pt of padding on each side of a cell: give each one that room.
         const widths = row.map((r, k) => Math.round(((k + 1 < row.length ? row[k + 1].bbox[0] : r.bbox[2] + 24) - r.bbox[0] + 12) * TWIP));
         const cells = row.map((r, k) => `<w:tc><w:tcPr><w:tcW w:w="${widths[k]}" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr>${blockXml({ ...r, format: { ...(r.format || {}), indent: 0 } }, 0) || "<w:p/>"}</w:tc>`).join("");
         out.push(`${spacer(before)}<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/><w:tblInd w:w="${Math.round(Math.max(0, x0 - left) * TWIP)}" w:type="dxa"/><w:tblBorders>${["top", "left", "bottom", "right", "insideH", "insideV"].map((s) => `<w:${s} w:val="nil"/>`).join("")}</w:tblBorders></w:tblPr><w:tblGrid>${widths.map((w) => `<w:gridCol w:w="${w}"/>`).join("")}</w:tblGrid><w:tr>${cells}</w:tr></w:tbl>`);
@@ -499,7 +450,6 @@ export async function toDocx(doc) {
     return bottom;
   };
 
-  // Section properties: the page, plus the columns of one band.
   const areaRight = W - mRight / TWIP, textLeft = mLeft / TWIP;
   const sectPr = (cols, type) => {
     let colsXml = "";
@@ -513,7 +463,6 @@ export async function toDocx(doc) {
     }
     return `<w:sectPr>${type ? `<w:type w:val="${type}"/>` : ""}<w:pgSz w:w="${Math.round(W * TWIP)}" w:h="${Math.round(H * TWIP)}"/><w:pgMar w:top="${mTop}" w:right="${mRight}" w:bottom="${mBottom}" w:left="${mLeft}" w:header="708" w:footer="708" w:gutter="0"/>${colsXml}</w:sectPr>`;
   };
-  // A paragraph that takes (almost) no room: it carries a column break or ends a section.
   const tiny = (inner, sect = "") => `<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/><w:rPr><w:sz w:val="2"/></w:rPr>${sect}</w:pPr>${inner}</w:p>`;
 
   const pageBands = doc.pages.map((page) => bands(contentBlocks(page)));
@@ -529,13 +478,9 @@ export async function toDocx(doc) {
       flow(blocks, bottom, areaLeft, body);
       return;
     }
-    // Columns on the page are columns in Word: one section per band.
     const list = pageBands[pi].length ? pageBands[pi] : [{ columns: [], blocks: [[]] }];
     list.forEach((band, bi) => {
       const sect = sectPr(band.blocks.length > 1 ? band.columns : [], bi ? "continuous" : pi ? "nextPage" : "");
-      // Full columns flow into each other as text does in Word (the last band of a page
-      // fills column by column, the others are balanced by Word): a few lines more or
-      // less just reflow. A column that ends early gets a column break after it.
       const ends = band.blocks.map((col) => Math.max(bottom, ...col.filter((b) => b.bbox).map((b) => b.bbox[3])));
       const full = Math.max(...ends);
       const natural = band.blocks.every((col) => col.length) &&
@@ -565,7 +510,6 @@ export async function toDocx(doc) {
   return zip.generateAsync({ type: "blob", mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" });
 }
 
-// ---------------------------------------------------------------- zip bundle
 export async function toZip(doc, stem, { math = "unicode" } = {}) {
   const zip = new JSZip();
   zip.file(`${stem}.md`, toMarkdown(doc, { images: "ref", math }));
@@ -577,7 +521,6 @@ export async function toZip(doc, stem, { math = "unicode" } = {}) {
   return zip.generateAsync({ type: "blob", mimeType: "application/zip" });
 }
 
-// ---------------------------------------------------------------- formats registry
 export const FORMATS = [
   { id: "md", label: "Markdown", ext: "md", hint: "RAG / LLM, com imagens embutidas" },
   { id: "txt", label: "Texto puro", ext: "txt", hint: "só o texto, em ordem de leitura" },
@@ -593,7 +536,7 @@ export async function exportAs(doc, format, stem, { math = "unicode" } = {}) {
   const text = (s, type) => new Blob([s], { type: `${type};charset=utf-8` });
   switch (format) {
     case "md": return text(toMarkdown(doc, { images: "embed", math }), "text/markdown");
-    case "txt": return text(BOM + toText(doc, { math }), "text/plain"); // BOM: Notepad/Excel read UTF-8
+    case "txt": return text(BOM + toText(doc, { math }), "text/plain");
     case "html": return text(toHtml(doc, { images: "embed" }), "text/html");
     case "json": return text(toJson(doc, { embedImages: true }), "application/json");
     case "csv": return text("\uFEFF" + tablesCsv(doc), "text/csv");

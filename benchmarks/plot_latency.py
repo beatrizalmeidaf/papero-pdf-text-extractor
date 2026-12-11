@@ -9,7 +9,7 @@ misleads; the dot's position is the value. The SVG follows the reader's light/da
 import math
 from pathlib import Path
 
-ROWS = [  # (name, what it returns, mean ms per PDF, is papero) — run_massive_benchmark.py
+ROWS = [
     ("PyMuPDF", "raw text", 97.2, False),
     ("papero · fast", "clean text (Tika)", 135.6, True),
     ("papero · structured", "order, tables, formulas, figures", 542.6, True),

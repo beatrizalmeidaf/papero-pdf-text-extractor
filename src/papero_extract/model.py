@@ -13,7 +13,6 @@ from dataclasses import dataclass, field
 
 SCHEMA = "pdf-text-api/document@1"
 
-# Block types, in the order a reader usually cares about them.
 BLOCK_TYPES = (
     "heading",
     "paragraph",
@@ -27,7 +26,6 @@ BLOCK_TYPES = (
     "footer",
     "page_number",
 )
-# Page furniture: kept in the JSON (with its position) but left out of text/markdown.
 FURNITURE = frozenset({"header", "footer", "page_number"})
 
 BBox = tuple[float, float, float, float]
@@ -35,9 +33,9 @@ BBox = tuple[float, float, float, float]
 
 @dataclass
 class ImageData:
-    name: str  # e.g. "p3-table-2.png"
+    name: str
     mime: str
-    width: int  # pixels
+    width: int
     height: int
     data: bytes = field(repr=False)
 
@@ -53,32 +51,29 @@ class Block:
     type: str
     bbox: BBox | None
     text: str = ""
-    level: int | None = None  # heading level (1-6) or list indent level (0-based)
-    rows: list[list[str]] | None = None  # table cells, first row is the header
-    latex: str | None = None  # formula (approximate, from glyphs; see README)
-    number: str | None = None  # formula / figure / table number, e.g. "(3)"
-    marker: str | None = None  # list marker ("•", "1.", "a)")
-    image: ImageData | None = None  # crop of the region (figures, tables, formulas)
+    level: int | None = None
+    rows: list[list[str]] | None = None
+    latex: str | None = None
+    number: str | None = None
+    marker: str | None = None
+    image: ImageData | None = None
     caption: str | None = None
-    font_size: float | None = None  # height of the glyph boxes (pt), used for comparisons
+    font_size: float | None = None
     bold: bool = False
     lines: int = 1
     column: int = 0
     order: int = 0
     id: str = ""
-    # Layout, so an export (Word, HTML) can look like the page: alignment against the page's
-    # text area, indents in points, line spacing as a multiple of single spacing.
-    align: str | None = None  # "left" | "center" | "right" | "justify"
+    align: str | None = None
     indent: float | None = None
     first_line: float | None = None
     line_spacing: float | None = None
-    leading: float | None = None  # baseline-to-baseline distance, pt
-    pt: float | None = None  # real font size in points
-    font: str | None = None  # font family, e.g. "Times New Roman"
-    tracking: float | None = None  # extra space between letters (letter-spaced titles), pt
-    # Inline formatting when it varies inside the block: [{"text", "bold", "italic", "script"}]
+    leading: float | None = None
+    pt: float | None = None
+    font: str | None = None
+    tracking: float | None = None
     runs: list[dict] | None = None
-    line_boxes: list | None = field(default=None, repr=False)  # internal: (x0, y0, x1, y1)
+    line_boxes: list | None = field(default=None, repr=False)
 
     def to_dict(self, embed_images: bool = True) -> dict:
         out: dict = {"id": self.id, "type": self.type, "order": self.order}
@@ -113,7 +108,7 @@ class Block:
 
 @dataclass
 class Page:
-    number: int  # 1-based
+    number: int
     width: float
     height: float
     blocks: list[Block] = field(default_factory=list)
@@ -151,7 +146,6 @@ class Document:
     source_type: str = "application/pdf"
     warnings: list[str] = field(default_factory=list)
 
-    # ------------------------------------------------------------------ views
     def blocks(self, *types: str):
         for page in self.pages:
             for block in page.blocks:
@@ -206,7 +200,6 @@ class Document:
             "text": self.text,
         }
         if include_markdown:
-            # Images are referenced by name (images/<name>); the bytes live in the blocks.
             out["markdown"] = self.to_markdown(images="ref")
         out["pages"] = [p.to_dict(embed_images) for p in self.pages]
         return out

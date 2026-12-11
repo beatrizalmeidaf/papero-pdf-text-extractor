@@ -1,6 +1,3 @@
-// Interface strings in Portuguese and English. Language: ?lang= in the URL, else the last
-// choice, else the browser's language. Static text is tagged in index.html with
-// data-i18n="key" (text), data-i18n-html="key" (markup) or data-i18n-attr="attr:key;…".
 
 const STRINGS = {
   pt: {
@@ -269,7 +266,7 @@ function initialLang() {
   try {
     const saved = localStorage.getItem("pte-lang");
     if (saved && STRINGS[saved]) return saved;
-  } catch { /* private mode */ }
+  } catch {  }
   return (navigator.language || "pt").toLowerCase().startsWith("pt") ? "pt" : "en";
 }
 
@@ -277,7 +274,7 @@ export let lang = initialLang();
 
 export function t(key, vars = {}) {
   const s = STRINGS[lang][key] ?? STRINGS.pt[key] ?? key;
-  return s.replace(/\{(\w+)\}/g, (m, k) => vars[k] ?? m); // ("{2}" in a LaTeX example is not a slot)
+  return s.replace(/\{(\w+)\}/g, (m, k) => vars[k] ?? m);
 }
 
 export function applyStatic(root = document) {
@@ -296,7 +293,7 @@ export function applyStatic(root = document) {
 
 export function setLang(next) {
   lang = STRINGS[next] ? next : "pt";
-  try { localStorage.setItem("pte-lang", lang); } catch { /* private mode */ }
+  try { localStorage.setItem("pte-lang", lang); } catch {  }
   const url = new URL(location.href);
   url.searchParams.set("lang", lang);
   history.replaceState(null, "", url);

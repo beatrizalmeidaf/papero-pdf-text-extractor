@@ -11,16 +11,15 @@ const TYPE_LABEL = new Proxy({}, { get: (_, type) => (TYPES.includes(type) ? tr(
 const typeColor = (t) => `var(--t-${["header", "footer", "page_number"].includes(t) ? "furniture" : t})`;
 const store = {
   get: (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } },
-  set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } },
+  set: (k, v) => { try { localStorage.setItem(k, v); } catch {  } },
 };
 
 const state = {
   file: null, data: null, doc: null, pdf: null, hidden: new Set(["header", "footer", "page_number"]), selected: null,
   fidelity: null, hasReference: false, reference: null, diffDirty: false,
-  selection: [], // the selected blocks (the layout editor works on them)
+  selection: [],
 };
 
-// ---------------------------------------------------------------- small UI helpers
 let toastTimer;
 function toast(msg, err = false) {
   const t = $("#toast");
@@ -45,7 +44,6 @@ function download(blob, name) {
 const stem = () => (state.file?.name || "documento").replace(/\.[^.]+$/, "") || "documento";
 const fmtMs = (ms) => (ms >= 1000 ? `${(ms / 1000).toFixed(2)} s` : `${Math.round(ms)} ms`);
 
-// ---------------------------------------------------------------- theme
 $("#theme-btn").addEventListener("click", () => {
   const root = document.documentElement;
   const dark = root.dataset.theme ? root.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
@@ -53,7 +51,6 @@ $("#theme-btn").addEventListener("click", () => {
   store.set("pte-theme", root.dataset.theme);
 });
 
-// ---------------------------------------------------------------- engine choice
 const engineInputs = document.querySelectorAll('input[name="engine"]');
 const serverUrl = $("#server-url");
 function engine() { return document.querySelector('input[name="engine"]:checked').value; }
@@ -71,7 +68,6 @@ serverUrl.value = store.get("pte-server", "");
 serverUrl.addEventListener("change", () => store.set("pte-server", serverUrl.value.trim()));
 
 (async function detectServer() {
-  // Served by the API itself? Then default to it (same origin, Tika available).
   const saved = store.get("pte-engine", null);
   if (document.documentElement.dataset.api === "same-origin") {
     try {
@@ -80,14 +76,13 @@ serverUrl.addEventListener("change", () => store.set("pte-server", serverUrl.val
         if (!serverUrl.value) serverUrl.value = location.origin;
         if (saved !== "browser") document.querySelector('input[value="server"]').checked = true;
       }
-    } catch { /* static hosting */ }
+    } catch {  }
   } else if (saved === "server" && serverUrl.value) {
     document.querySelector('input[value="server"]').checked = true;
   }
   syncEngine();
 })();
 
-// ---------------------------------------------------------------- file input
 const drop = $("#drop");
 const fileInput = $("#file");
 drop.addEventListener("click", () => fileInput.click());
@@ -122,11 +117,9 @@ $("#sample-btn").addEventListener("click", async () => {
   }
 });
 
-// ---------------------------------------------------------------- extraction
 $("#run-btn").addEventListener("click", run);
 ["opt-tables", "opt-formulas", "opt-images"].forEach((id) => $("#" + id).addEventListener("change", () => state.data && run()));
 
-// How the math inside paragraphs is written in Markdown and text; no need to extract again.
 const mathOpt = $("#opt-math");
 mathOpt.checked = store.get("pte-math", "unicode") === "latex";
 const mathMode = () => (mathOpt.checked ? "latex" : "unicode");
@@ -178,11 +171,10 @@ async function run() {
   }
 }
 
-// The fidelity signals (fidelity.js), against what pdf.js reads on each page when there is a PDF.
 async function assessDocument(doc) {
   let reference = null;
   if (state.pdf) {
-    try { reference = await referenceItems(state.pdf, doc.pages.map((p) => p.number)); } catch { /* structure only */ }
+    try { reference = await referenceItems(state.pdf, doc.pages.map((p) => p.number)); } catch {  }
   }
   state.hasReference = !!reference;
   state.reference = reference;
@@ -209,7 +201,6 @@ async function extractOnServer(opts) {
   return body;
 }
 
-// ---------------------------------------------------------------- render
 function render() {
   const doc = state.doc;
   const blocks = doc.pages.flatMap((p) => p.blocks);
@@ -307,7 +298,6 @@ function renderPages() {
   markSelection();
 }
 
-// The block outlines of one page (its drawing stays).
 function paintBoxes(wrap, page) {
   wrap.querySelectorAll(".box").forEach((el) => el.remove());
   if (!page.width) return;
@@ -329,7 +319,6 @@ function paintBoxes(wrap, page) {
   });
 }
 
-// The selected boxes marked on the Pages view.
 function markSelection() {
   const ids = new Set(state.selection.map((b) => b.id));
   document.querySelectorAll("#pages-list .box").forEach((el) => el.classList.toggle("sel", ids.has(el.dataset.id)));
@@ -379,7 +368,7 @@ function showInspector(b) {
     <pre>${content || `<em>${tr("insp.empty")}</em>`}</pre>
     ${b.image?.data ? `<img alt="${tr("insp.crop")}" src="data:${b.image.mime};base64,${b.image.data}">` : ""}`;
   if (b.latex && window.katex) {
-    try { window.katex.render(b.latex, box.querySelector("#insp-math"), { displayMode: true, throwOnError: false }); } catch { /* keep text */ }
+    try { window.katex.render(b.latex, box.querySelector("#insp-math"), { displayMode: true, throwOnError: false }); } catch {  }
   }
 }
 
@@ -391,14 +380,11 @@ function renderMarkdown() {
 
 function renderMd(target, md, math = mathMode()) {
   if (window.marked && window.DOMPurify) {
-    // $$…$$ blocks are swapped for placeholders so Markdown can't mangle the LaTeX
-    // (a "_" would become italics), then KaTeX renders them after sanitizing.
     const formulas = [];
     let protectedMd = md.replace(/\$\$\n([\s\S]*?)\n\$\$/g, (_, tex) => {
       formulas.push(tex);
       return `<div class="math-ph" data-i="${formulas.length - 1}"></div>`;
     });
-    // In LaTeX mode the math inside a paragraph is $…$ (and a literal dollar is "\$").
     if (math === "latex") {
       protectedMd = protectedMd.replace(/(?<!\\)\$([^$\n]+?)(?<!\\)\$/g, (_, tex) => {
         formulas.push(tex);
@@ -475,7 +461,6 @@ function renderGallery(images) {
   }
 }
 
-// ---------------------------------------------------------------- compare (visual diff)
 function renderDiff() {
   if (!state.doc) return;
   state.diffDirty = false;
@@ -507,7 +492,6 @@ function jumpTo(block) {
   }
 }
 
-// ---------------------------------------------------------------- layout editor (on the Compare view)
 const editor = createEditor({
   state,
   list: $("#diff-list"),
@@ -522,7 +506,6 @@ const editor = createEditor({
     showInspector(state.selected);
   },
   onEdited(pageNumbers) {
-    // The checks again first: a page's marks on the Compare view come from them.
     state.fidelity = assess(state.doc, state.reference, captionText);
     const ctx = compareCtx();
     for (const n of pageNumbers) {
@@ -544,7 +527,6 @@ const editor = createEditor({
 $("#undo-btn").addEventListener("click", () => editor.undo());
 $("#redo-btn").addEventListener("click", () => editor.redo());
 
-// The other views follow the edits, a moment after the last one.
 let viewsTimer;
 function scheduleViews() {
   clearTimeout(viewsTimer);
@@ -565,7 +547,6 @@ function scheduleViews() {
   }, 250);
 }
 
-// The Pages view sends to the Compare view, where the layout is fixed.
 $("#edit-btn").addEventListener("click", () => {
   switchTab("diff");
   const id = state.selected?.id;
@@ -574,7 +555,6 @@ $("#edit-btn").addEventListener("click", () => {
 });
 addEventListener("beforeunload", (e) => { if (editor.dirty) e.preventDefault(); });
 
-// ---------------------------------------------------------------- tabs, copy, export
 function switchTab(view) {
   document.querySelectorAll(".tabs button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.view === view)));
   document.querySelectorAll(".view").forEach((v) => (v.hidden = v.id !== `view-${view}`));
@@ -595,7 +575,6 @@ function renderExportMenu() {
 }
 renderExportMenu();
 
-// ---------------------------------------------------------------- language (pt / en)
 const langBtn = $("#lang-btn");
 const syncLangButton = () => (langBtn.textContent = lang === "pt" ? "EN" : "PT");
 applyStatic();
@@ -606,7 +585,7 @@ langBtn.addEventListener("click", () => {
   syncLangButton();
   syncEngine();
   renderExportMenu();
-  if (state.doc) render(); // re-label legend, stats, tables and inspector
+  if (state.doc) render();
   if (state.doc && !$("#view-diff").hidden) renderDiff();
 });
 $("#export-btn").addEventListener("click", (e) => {
@@ -632,7 +611,6 @@ list.addEventListener("click", async (e) => {
   }
 });
 
-// Re-fit the pages when the viewer width changes (rotation, window resize).
 let lastWidth = 0;
 let resizeTimer;
 new ResizeObserver(([entry]) => {

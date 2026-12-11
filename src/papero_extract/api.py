@@ -74,7 +74,6 @@ MEDIA = {
 }
 
 
-# --------------------------------------------------------------------------- errors
 class ApiError(Exception):
     def __init__(self, status: int, code: str, message: str, headers: dict | None = None):
         super().__init__(message)
@@ -86,7 +85,6 @@ def _error(status: int, code: str, message: str, headers: dict | None = None, **
     return JSONResponse(body, status_code=status, headers=headers)
 
 
-# --------------------------------------------------------------------------- worker pool
 class WorkerPool:
     """Process pool for PDFium work that survives a worker crash (a PDF segfaulting PDFium)."""
 
@@ -98,10 +96,8 @@ class WorkerPool:
         self._pool = ProcessPoolExecutor(
             max_workers=self.workers,
             mp_context=multiprocessing.get_context("spawn"),
-            # Recycle workers now and then (PDFium leaks a little); Python 3.11+ only.
             **({"max_tasks_per_child": 1000} if sys.version_info >= (3, 11) else {}),
         )
-        # Spawn every worker and import PDFium now, so the first request isn't slow.
         futures = [self._pool.submit(worker_warmup, 0.2) for _ in range(self.workers)]
         pids = {f.result() for f in futures}
         log.info("worker pool ready: %d processes", len(pids))
@@ -126,7 +122,6 @@ class WorkerPool:
             ) from None
 
 
-# --------------------------------------------------------------------------- rate limiting & cache
 class RateLimiter:
     """Fixed-window limiter per client IP. In-memory: fine for a single instance."""
 
@@ -143,7 +138,7 @@ class RateLimiter:
         if count >= self.per_minute:
             return 60 - int(time.time() % 60)
         self._hits[key] = (start, count + 1)
-        if len(self._hits) > 10_000:  # drop stale windows
+        if len(self._hits) > 10_000:
             self._hits = {k: v for k, v in self._hits.items() if v[0] == window}
         return None
 
@@ -174,12 +169,10 @@ class ResponseCache:
             self._bytes -= len(old)
 
 
-# --------------------------------------------------------------------------- schemas
 class ErrorOut(BaseModel):
     error: dict
 
 
-# --------------------------------------------------------------------------- helpers
 def _save_upload(src, limit: int) -> tuple[str, str]:
     """Stream the upload to a temp file; returns (path, sha256)."""
     fd, path = tempfile.mkstemp(prefix="pte-")
@@ -240,7 +233,6 @@ def _zip_bundle(doc, stem: str) -> bytes:
     return buf.getvalue()
 
 
-# --------------------------------------------------------------------------- app
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings.from_env()
     if not log.handlers:
@@ -291,7 +283,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.middleware("http")
     async def reject_huge_bodies(request: Request, call_next):
-        # Fail fast, before the body is uploaded and parsed.
         length = request.headers.get("content-length")
         if length and length.isdigit() and int(length) > settings.max_file_bytes + 64 * 1024:
             return _error(
@@ -333,7 +324,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     {"Retry-After": str(wait)},
                 )
 
-    # ----------------------------------------------------------------------- routes
     @app.get("/health", tags=["meta"])
     async def health():
         return {
@@ -555,7 +545,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     web = web_dir() if settings.enable_ui else None
     if web is not None:
-        # Tell the page it is served by the API, so it defaults to this server (Tika).
         page = (
             (web / "index.html")
             .read_text("utf-8")

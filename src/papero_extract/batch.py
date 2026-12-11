@@ -39,14 +39,14 @@ from .tika_client import TikaUnavailableError, get_client
 SCHEMA = "papero-extract/batch@1"
 FORMATS = ("markdown", "json")
 _SUFFIX = {"markdown": ".md", "json": ".json"}
-_HTML_LIMIT = 500  # problematic documents listed in summary.html (all are in report.json)
+_HTML_LIMIT = 500
 
 
 @dataclass(frozen=True)
 class BatchOptions:
     formats: tuple[str, ...] = FORMATS
     chunk_chars: int = 1500
-    math: str = "unicode"  # "latex": math in the Markdown and in the chunks as $…$
+    math: str = "unicode"
     tables: bool = True
     formulas: bool = True
     ocr: str = "auto"
@@ -65,7 +65,6 @@ def _long(path: Path) -> Path:
     return path
 
 
-# ----------------------------------------------------------------------------- one document
 def _failed(name: str, source: str, code: str, message: str) -> dict:
     issue = {"code": code, "severity": "error", "count": 1, "pages": [], "message": message}
     return {
@@ -130,7 +129,6 @@ def process_document(source: str, name: str, stem: str, out: str, opts: BatchOpt
     }
 
 
-# ----------------------------------------------------------------------------- the batch
 def find_documents(source: Path, pattern: str = "*.pdf") -> list[Path]:
     if source.is_file():
         return [source]
@@ -173,7 +171,6 @@ def run_batch(
     tasks = _tasks(source, find_documents(source, pattern))
     notes: list[str] = []
     if opts.tika and tasks:
-        # Started here once, so the worker processes find it already listening.
         try:
             get_client().ensure_started()
         except TikaUnavailableError as exc:
@@ -183,7 +180,7 @@ def run_batch(
     problematic = out / "fidelity" / "problematic"
     problematic.mkdir(parents=True, exist_ok=True)
     (out / "documents").mkdir(exist_ok=True)
-    for stale in problematic.glob("*.json"):  # from a previous run into the same folder
+    for stale in problematic.glob("*.json"):
         stale.unlink()
 
     entries: list[dict] = []
@@ -198,7 +195,7 @@ def run_batch(
                     _long(target).write_text(
                         json.dumps(entry, ensure_ascii=False, indent=2), encoding="utf-8"
                     )
-                except OSError as exc:  # the document is in report.json all the same
+                except OSError as exc:
                     notes.append(f"write_failed: {target.name}: {exc}")
             entries.append(entry)
             if progress:
@@ -294,7 +291,6 @@ def summarize(entries: list[dict]) -> dict:
     }
 
 
-# ----------------------------------------------------------------------------- summary.html
 _SIGNAL_LABEL = {
     "text": ("Text", "of the words on each page are in the output"),
     "reading_order": ("Reading order", "of the steps between blocks go forward"),

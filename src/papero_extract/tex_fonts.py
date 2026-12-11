@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import re
 
-NOT = chr(0x338)  # combining slash: TeX draws "≠" as a slash followed by "="
+NOT = chr(0x338)
 NEGATED = dict(zip("=∈∋≡∼≃≈⊂⊃⊆⊇<>≤≥∃|‖→←⇒⇔≺≻", "≠∉∌≢≁≄≉⊄⊅⊈⊉≮≯≰≱∄∤∦↛↚⇏⇎⊀⊁", strict=True))
 
 _TEX_PRODUCER = re.compile(r"pdftex|luatex|xetex|dvips|dvipdfm", re.IGNORECASE)
@@ -38,7 +38,6 @@ def _table(*rows: tuple[int, list[str] | str]) -> dict[int, str]:
 
 _GREEK_CAPS = "ΓΔΘΛΞΠΣΥΦΨΩ"
 
-# Math italic (cmmi): Greek, then a few symbols where ASCII punctuation would be.
 OML = _table(
     (0x00, _GREEK_CAPS + "αβγδϵζηθικλμνξπρστυϕχψωεϑϖϱςφ"),
     (0x28, ["↼", "↽", "⇀", "⇁", "", "", "▷", "◁"]),
@@ -47,7 +46,6 @@ OML = _table(
     (0x7B, ["ı", "ȷ", "℘", "", ""]),
 )
 
-# Math symbols (cmsy). 0x41-0x5A are the calligraphic capitals: left alone.
 OMS = _table(
     (0x00, "−·×∗÷⋄±∓⊕⊖⊗⊘⊙○∘•"),
     (0x10, "≍≡⊆⊇≤≥⪯⪰∼≈⊂⊃≪≫≺≻"),
@@ -58,8 +56,6 @@ OMS = _table(
     (0x70, "√⨿∇∫⊔⊓⊑⊒§†‡¶♣♢♡♠"),
 )
 
-# Math extension (cmex): big delimiters and operators. Wide accents and the pieces of
-# horizontal braces carry no text.
 OMX = _table(
     (0x00, "()[]⌊⌋⌈⌉{}⟨⟩|‖/\\"),
     (0x10, "()()[]⌊⌋⌈⌉{}⟨⟩/\\"),
@@ -77,7 +73,6 @@ _FAMILY = (
     (re.compile(r"^(cmsy|cmbsy|lmsy|lmmathsymbols)"), "oms"),
     (re.compile(r"^(cmex|lmex|lmmathextension)"), "omx"),
 )
-# Codes that can only be raw: no glyph of the font maps to these characters by name.
 _OML_RAW = frozenset({*range(0x20), 0x24, 0x25, 0x28, 0x29, 0x2A, 0x2B, 0x60, 0x7C, 0x7E, 0x7F})
 _OMS_RAW = frozenset({*range(0x20), *range(0x21, 0x41), *range(0x61, 0x7B)})
 

@@ -19,8 +19,6 @@ LIGATURES = {
     chr(0xFB06): "st",
 }
 
-# Symbol and Wingdings fonts put their glyphs in the Private Use Area (U+F000 + code).
-# The same code means different glyphs in each font, so the mapping depends on it.
 _SYMBOL_FONT = dict(
     zip(
         map(ord, "abcdefghijklmnopqrstuvwxyzADFGLPQSWXY"),
@@ -60,7 +58,8 @@ GREEK = {
 
 OPERATORS = {
     "∑": r"\sum", "∏": r"\prod", "∐": r"\coprod", "∫": r"\int", "∬": r"\iint",
-    "∭": r"\iiint", "∮": r"\oint", "√": r"\sqrt", "∛": r"\sqrt[3]", "∜": r"\sqrt[4]", "∂": r"\partial", "∇": r"\nabla",
+    "∭": r"\iiint", "∮": r"\oint", "√": r"\sqrt", "∛": r"\sqrt[3]", "∜": r"\sqrt[4]",
+    "∂": r"\partial", "∇": r"\nabla",
     "∞": r"\infty", "±": r"\pm", "∓": r"\mp", "×": r"\times", "÷": r"\div", "·": r"\cdot",
     "⋅": r"\cdot", "∘": r"\circ", "≤": r"\leq", "≥": r"\geq", "≠": r"\neq", "≈": r"\approx",
     "≡": r"\equiv", "≅": r"\cong", "∼": r"\sim", "∝": r"\propto", "≪": r"\ll", "≫": r"\gg",
@@ -77,9 +76,7 @@ OPERATORS = {
 }  # fmt: skip
 
 LATEX = {**GREEK, **OPERATORS}
-# Characters that, on their own, strongly suggest mathematical content.
 MATH_CHARS = set(OPERATORS) | set(GREEK) | set("=+<>")
-# Math fonts: TeX Computer Modern math/symbol/extension, STIX, Cambria Math, Symbol…
 MATH_FONT_HINTS = (
     "cmmi",
     "cmsy",
@@ -103,9 +100,8 @@ _SUP_OK = set("0123456789+-=()niabcdehijklmoprstuvwxyz")
 _SUB_OK = set("0123456789+-=()aehijklmnoprstuvx")
 
 
-# Written as code points on purpose: these characters are invisible in an editor.
 _SPACES = frozenset(map(chr, (0xA0, *range(0x2000, 0x200B), 0x202F, 0x205F, 0x3000)))
-_INVISIBLE = frozenset(map(chr, (0xAD, 0x200B, 0x200C, 0x200D, 0xFEFF)))  # soft hyphen, ZW*
+_INVISIBLE = frozenset(map(chr, (0xAD, 0x200B, 0x200C, 0x200D, 0xFEFF)))
 _PUA_FONT_START, _PUA_FONT_END = chr(0xF000), chr(0xF0FF)
 
 
@@ -115,18 +111,18 @@ def _word_math_glyphs() -> dict[str, str]:
     (Oriya, Tamil, Malayalam, Ethiopic): "𝑃௜ሺ𝑥ሻ logଶ" is "𝑃ᵢ(𝑥) log₂"."""
     m = {}
     for k in range(10):
-        m[chr(0x0B34 + k)] = str(k)  # script size
-        m[chr(0x0C2C + k)] = str(k)  # second script size (I₀ in a fraction's subscript)
+        m[chr(0x0B34 + k)] = str(k)
+        m[chr(0x0C2C + k)] = str(k)
     for k in range(26):
         m[chr(0x0BBA + k)] = chr(0x41 + k)
         m[chr(0x0BD4 + k)] = chr(0x61 + k)
     m.update(
         {
-            "\u0b3e": "+", "\u0b3f": "−",  # script size
+            "\u0b3e": "+", "\u0b3f": "−",
             "\u0d45": "+", "\u0d46": "−", "\u0d48": "×", "\u0d4c": "=",
             "\u0d4f": "<", "\u0d50": ">", "\u0d51": "≤", "\u0d52": "≥",
             "\u123a": "(", "\u123b": ")", "\u123e": "[", "\u123f": "]",
-            "\u1240": "(", "\u1241": ")", "\u0d6c": "(", "\u0d70": ")",  # taller
+            "\u1240": "(", "\u1241": ")", "\u0d6c": "(", "\u0d70": ")",
             "\u0dcd": "∑", "\u11f1": "′", "\ua7f7": "−",
         }
     )  # fmt: skip
@@ -134,9 +130,10 @@ def _word_math_glyphs() -> dict[str, str]:
 
 
 WORD_MATH = _word_math_glyphs()
-# Those of them drawn in script size: an exponent or an index whatever their box says.
 WORD_SCRIPT = frozenset(
-    chr(u) for lo, hi in ((0x0B34, 0x0B3F), (0x0BBA, 0x0BED), (0x0C2C, 0x0C35)) for u in range(lo, hi + 1)
+    chr(u)
+    for lo, hi in ((0x0B34, 0x0B3F), (0x0BBA, 0x0BED), (0x0C2C, 0x0C35))
+    for u in range(lo, hi + 1)
 )
 
 
@@ -184,7 +181,7 @@ def to_subscript(text: str) -> str | None:
 def latex_escape(text: str) -> str:
     out = []
     for ch in text:
-        if 0x1D400 <= ord(ch) <= 0x1D7FF:  # math alphabets: "𝑥" is x, "𝜃" is θ, in LaTeX
+        if 0x1D400 <= ord(ch) <= 0x1D7FF:
             ch = unicodedata.normalize("NFKC", ch)
         if ch in LATEX:
             cmd = LATEX[ch]
@@ -202,9 +199,6 @@ def strip_accents_lower(text: str) -> str:
     )
 
 
-# Accents drawn as their own glyph (TeX OT1 fonts, some Word exports): "Computa¸ca˜o".
-# Spacing accent -> combining mark. ASCII ^ ` ~ are left alone: in code and math they
-# are real characters.
 SPACING_ACCENTS = {
     chr(0x00B4): chr(0x0301), chr(0x02CA): chr(0x0301), chr(0x02CB): chr(0x0300),
     chr(0x02DC): chr(0x0303), chr(0x02C6): chr(0x0302), chr(0x00A8): chr(0x0308),
@@ -212,8 +206,8 @@ SPACING_ACCENTS = {
     chr(0x02D8): chr(0x0306), chr(0x02D9): chr(0x0307), chr(0x00AF): chr(0x0304),
     chr(0x02C9): chr(0x0304), chr(0x02DD): chr(0x030B), chr(0x02DB): chr(0x0328),
 }  # fmt: skip
-SPACING_ACCENTS.update({chr(c): chr(c) for c in range(0x0300, 0x0370)})  # lone combining marks
-BELOW_ACCENTS = frozenset({chr(0x0327), chr(0x0328)})  # cedilla, ogonek: drawn under the letter
+SPACING_ACCENTS.update({chr(c): chr(c) for c in range(0x0300, 0x0370)})
+BELOW_ACCENTS = frozenset({chr(0x0327), chr(0x0328)})
 
 
 def compose_accent(base: str, accent: str) -> str | None:
@@ -250,7 +244,7 @@ def sqrt_args(t: str) -> str:
             out.append("{" + atom.group() + "}")
             at = atom.end()
             continue
-        out.append(t[m.start() + len(m.group().rstrip()) : j])  # (no argument here: left as it was)
+        out.append(t[m.start() + len(m.group().rstrip()) : j])
         at = j
     return "".join(out) + t[at:]
 
@@ -267,7 +261,6 @@ def latex_repair(t: str) -> str:
     while k < len(t):
         c = t[k]
         if c in "^_":
-            # the group that follows: {…} (balanced) or one character / command
             j = k + 1
             if j < len(t) and t[j] == "{":
                 depth = 0

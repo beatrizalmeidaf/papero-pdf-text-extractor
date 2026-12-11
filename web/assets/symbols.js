@@ -1,5 +1,3 @@
-// Symbol tables shared by the layout engine and the inline-math writer — the browser side of
-// src/papero_extract/symbols.py. Keep both in sync.
 
 export const GREEK = {
   "α": "\\alpha", "β": "\\beta", "γ": "\\gamma", "δ": "\\delta", "ε": "\\epsilon", "ϵ": "\\epsilon",
@@ -35,7 +33,7 @@ export function latexEscape(text) {
   let out = "";
   for (let ch of text) {
     const cp = ch.codePointAt(0);
-    if (cp >= 0x1d400 && cp <= 0x1d7ff) ch = ch.normalize("NFKC"); // math alphabets: "𝑥" is x, "𝜃" is θ
+    if (cp >= 0x1d400 && cp <= 0x1d7ff) ch = ch.normalize("NFKC");
     if (LATEX[ch]) out += LATEX[ch] + (/[a-zA-Z]$/.test(LATEX[ch]) ? " " : "");
     else if ("{}%#&$".includes(ch)) out += "\\" + ch;
     else out += ch;
@@ -43,9 +41,6 @@ export function latexEscape(text) {
   return out.replace(/ {2}/g, " ");
 }
 
-// What reading the page can leave that LaTeX does not compile (see symbols.py latex_repair).
-// Each root's argument in braces: "\\sqrt(2-\\sqrt 3)" -> "\\sqrt{2-\\sqrt{3}}", the brackets
-// of the radicand nested at any depth ("\\sqrt((1+\\cos(x))/2)").
 export function sqrtArgs(t) {
   const SQRT = /\\sqrt(?:\[\d+\])?\s*/g;
   let out = "", at = 0, m;
@@ -70,7 +65,7 @@ export function sqrtArgs(t) {
       at = SQRT.lastIndex = j + atom[0].length;
       continue;
     }
-    out += t.slice(m.index + m[0].trimEnd().length, j); // (no argument here: left as it was)
+    out += t.slice(m.index + m[0].trimEnd().length, j);
     at = j;
   }
   return out + t.slice(at);
@@ -104,9 +99,6 @@ export function latexRepair(t) {
   return scriptStyle(out);
 }
 
-// Indices and exponents written the way the hand-typed exams write them: a chemical symbol,
-// a unit or another name keeps braces on both sides ("{O}_{2}", "{H}^{+}", "{CO}_{2}",
-// "{km}^{2}"); a variable takes a one-character script bare ("n_1", "x^2").
 export function scriptStyle(t) {
   return t.replace(/(?<![\\A-Za-z{])([A-Z])(?=[_^]\{)/g, "{$1}")
     .replace(/(?<!\})([_^])\{([A-Za-z0-9])\}/g, "$1$2");

@@ -1,8 +1,3 @@
-// Compare view: each page of the PDF next to what was extracted from it, drawn
-// block by block in the same place — so a table that came out as text, a formula that came
-// out empty or a paragraph that is missing is seen at a glance. On the PDF side, the text
-// that is not in the output is marked and every block is outlined (the layout editor moves
-// and resizes those outlines); on the output side, the blocks that failed a check.
 
 import { esc } from "./export.js";
 import { SIGNALS } from "./fidelity.js";
@@ -12,7 +7,6 @@ const ERRORS = new Set(["table_not_detected", "text_loss", "no_text"]);
 const pct = (score) => (score == null ? "—" : `${(score * 100).toFixed(1)}%`);
 export const typeColor = (t) => `var(--t-${FURNITURE.has(t) ? "furniture" : t})`;
 
-// ---------------------------------------------------------------- fidelity panel
 export function renderFidelity(box, fidelity, { tr, hasReference, onPage }) {
   const code = (c) => (tr(`fid.code.${c}`) === `fid.code.${c}` ? c : tr(`fid.code.${c}`));
   const signals = SIGNALS.map((name) => {
@@ -35,8 +29,6 @@ export function renderFidelity(box, fidelity, { tr, hasReference, onPage }) {
   box.querySelectorAll("button[data-page]").forEach((b) => b.addEventListener("click", () => onPage(+b.dataset.page)));
 }
 
-// ---------------------------------------------------------------- one block of the output
-// Shrinks the type until the content fits its box: the page was set in another font.
 export function fit(el) {
   let size = parseFloat(el.style.fontSize);
   for (let k = 0; k < 16 && size > 3 && (el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1); k++) {
@@ -46,7 +38,6 @@ export function fit(el) {
   }
 }
 
-// Where a block sits on a pane drawn at `scale`.
 export function place(el, [x0, y0, x1, y1], scale) {
   el.style.left = `${Math.min(x0, x1) * scale}px`;
   el.style.top = `${Math.min(y0, y1) * scale}px`;
@@ -54,7 +45,6 @@ export function place(el, [x0, y0, x1, y1], scale) {
   el.style.height = `${Math.abs(y1 - y0) * scale}px`;
 }
 
-// The content of an output block (text, table, LaTeX, picture), sized to fit it.
 export function fillBlock(el, b, scale, typeLabel) {
   el.querySelectorAll(":scope > :not(.rtag)").forEach((n) => n.remove());
   [...el.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE).forEach((n) => n.remove());
@@ -104,7 +94,6 @@ function blockEl(b, scale, codes, { tr, typeLabel }) {
   return el;
 }
 
-// The outline of a block over the PDF: what the layout editor drags.
 function outlineEl(b, n, scale, typeLabel) {
   const el = document.createElement("div");
   el.className = "ob" + (b.edited ? " edited" : "");
@@ -116,7 +105,6 @@ function outlineEl(b, n, scale, typeLabel) {
   return el;
 }
 
-// ---------------------------------------------------------------- pages
 let observer;
 
 async function paintOriginal(pane, pdf, number, scale) {
@@ -133,7 +121,6 @@ async function paintOriginal(pane, pdf, number, scale) {
   await page.render({ canvasContext: canvas.getContext("2d"), viewport }).promise;
 }
 
-// Outlines, missing-text marks and output blocks of a page: drawn again after each edit.
 function paintBlocks(row, page, mark, ctx) {
   const scale = +row.dataset.scale;
   const [original, output] = row.querySelectorAll(".diff-pane");
@@ -164,8 +151,8 @@ export function renderCompare(list, ctx) {
   const { doc, pdf, fidelity, onlyProblems, tr } = ctx;
   observer?.disconnect();
   list.innerHTML = "";
-  const avail = (list.clientWidth || 800) - 18; // room for the scrollbar the pages bring in
-  const side = avail >= 640; // narrower than that, the output goes under its page
+  const avail = (list.clientWidth || 800) - 18;
+  const side = avail >= 640;
   const paneWidth = side ? (avail - 16) / 2 : Math.min(avail, 900);
   const jobs = new Map();
   observer = new IntersectionObserver((entries) => {
@@ -200,7 +187,6 @@ export function renderCompare(list, ctx) {
   if (!shown) list.innerHTML = `<p class="hint">${tr(onlyProblems ? "diff.empty" : "no.positions")}</p>`;
 }
 
-// One page drawn again (its picture stays) after an edit.
 export function refreshComparePage(list, page, ctx) {
   const row = list.querySelector(`.diff-row[data-page="${page.number}"]`);
   if (row?.dataset.painted) paintBlocks(row, page, markOf(ctx.fidelity, page.number), ctx);

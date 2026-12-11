@@ -11,8 +11,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 Box = Sequence[float]
-STEP = 2.0  # pt per coverage bin
-MIN_GUTTER = 6.0  # pt
+STEP = 2.0
+MIN_GUTTER = 6.0
 
 
 def gutters(boxes: Sequence[Box]) -> list[tuple[float, float]]:
@@ -23,9 +23,6 @@ def gutters(boxes: Sequence[Box]) -> list[tuple[float, float]]:
     n = int((right - left) / STEP) + 1
     if n < 20:
         return []
-    # How much text height crosses each strip. Blocks as wide as the page (a table and a
-    # figure over two short columns of text) say nothing about a gutter: they are counted
-    # apart, only to tell how much of the page the columns are.
     cover = [0.0] * n
     everything = [0.0] * n
     for x0, y0, x1, y1 in boxes:
@@ -47,7 +44,6 @@ def gutters(boxes: Sequence[Box]) -> list[tuple[float, float]]:
         j = k
         while j < n and cover[j] <= peak * 0.4:
             j += 1
-        # The valley floor: what crosses it is only titles, figures… spanning the columns.
         floor = min(cover[k:j])
         a = k
         while a < j:
@@ -57,9 +53,7 @@ def gutters(boxes: Sequence[Box]) -> list[tuple[float, float]]:
             b = a
             while b < j and cover[b] <= floor + peak * 0.02:
                 b += 1
-            sides = min(max(cover[:a]), max(cover[b:])) if 0 < a and b < n else 0.0
-            # A clean, wide gutter also stands beside a column that is mostly pictures and
-            # so holds little text (a question that is all diagram next to a full column).
+            sides = min(max(cover[:a]), max(cover[b:])) if a > 0 and b < n else 0.0
             clean = floor == 0 and (b - a) * STEP >= 10 and sides >= max(peak * 0.12, 40)
             if (
                 a > 0
@@ -71,8 +65,6 @@ def gutters(boxes: Sequence[Box]) -> list[tuple[float, float]]:
                 out.append((left + a * STEP, left + b * STEP))
             a = b
         k = j
-    # A column of text is wide. A strip of equation numbers down the margin, or the labels
-    # beside a picture, is not a column: the gutter that would make one goes.
     narrow = max(60.0, (right - left) * 0.12)
     while out:
         edges = [left, *((g0 + g1) / 2 for g0, g1 in out), right]
@@ -103,7 +95,7 @@ def column_of(box: Box, cols: Sequence[tuple[float, float]]) -> int | None:
     hits = [i for i, (lo, hi) in enumerate(cols) if min(box[2], hi) - max(box[0], lo) > 1]
     if len(hits) == 1:
         return hits[0]
-    if not hits:  # in a gutter: the nearest column
+    if not hits:
         mid = (box[0] + box[2]) / 2
         return min(range(len(cols)), key=lambda i: abs((cols[i][0] + cols[i][1]) / 2 - mid))
     return None
@@ -124,7 +116,6 @@ def bands(blocks: list, bbox=lambda b: b.bbox, kind=lambda b: b.type) -> list[di
 
     -> [{"columns": [(x0, x1), ...], "blocks": [[...], [...]]}]
     """
-    # Figures don't count: a grid of pictures has gaps that are not gutters.
     cols = columns([bbox(b) for b in blocks if bbox(b) and kind(b) != "figure"])
     if len(cols) < 2:
         return [{"columns": cols, "blocks": [list(blocks)]}] if blocks else []
