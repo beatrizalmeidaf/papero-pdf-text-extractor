@@ -216,10 +216,35 @@ def web_dir() -> Path | None:
     return None
 
 
-def _zip_bundle(doc, stem: str, math: str = "unicode", figure_text: bool = True) -> bytes:
+def _page_jpegs(data: bytes, password: str | None, numbers: list[int], dpi: int):
+    """Each extracted page drawn whole, as JPEG at `dpi`: `pages/page-N.jpg` in the zip."""
+    import pypdfium2 as pdfium
+
+    pdf = pdfium.PdfDocument(data, password=password)
+    try:
+        for n in numbers:
+            image = pdf[n - 1].render(scale=dpi / 72).to_pil().convert("RGB")
+            out = io.BytesIO()
+            image.save(out, "JPEG", quality=90)
+            yield n, out.getvalue()
+    finally:
+        pdf.close()
+
+
+def _zip_bundle(
+    doc,
+    stem: str,
+    math: str = "unicode",
+    figure_text: bool = True,
+    page_breaks: bool = False,
+    pages: list[tuple[int, bytes]] = (),
+) -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr(f"{stem}.md", doc.to_markdown(images="ref", math=math, figure_text=figure_text))
+        markdown = doc.to_markdown(
+            images="ref", math=math, figure_text=figure_text, page_breaks=page_breaks
+        )
+        z.writestr(f"{stem}.md", markdown)
         z.writestr(f"{stem}.txt", doc.text)
         z.writestr(f"{stem}.html", doc.to_html(images="ref"))
         z.writestr(
@@ -231,6 +256,8 @@ def _zip_bundle(doc, stem: str, math: str = "unicode", figure_text: bool = True)
         for block in doc.blocks():
             if block.image is not None:
                 z.writestr(f"images/{block.image.name}", block.image.data)
+        for n, jpeg in pages:
+            z.writestr(f"pages/page-{n}.jpg", jpeg)
     return buf.getvalue()
 
 
@@ -419,6 +446,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             True,
             description="markdown/zip: incluir as palavras impressas dentro das figuras",
         ),
+        page_breaks: bool = Query(
+            False,
+            description="markdown/zip: abrir cada página com <!-- página N -->",
+        ),
+        page_images: int = Query(
+            0,
+            ge=0,
+            le=300,
+            description="zip: cada página inteira em JPEG nesta resolução (dpi); 0 = nenhuma",
+        ),
     ):
         if state["inflight"] >= settings.job_limit:
             raise ApiError(
@@ -433,7 +470,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "images": images, "image_scale": image_scale, "tables": tables,
                 "formulas": formulas, "ocr": ocr, "ocr_language": ocr_language, "clean": clean,
                 "remove_headers": remove_headers, "dehyphenate": dehyphenate, "math": math_mode,
-                "figure_text": figure_text,
+                "figure_text": figure_text, "page_breaks": page_breaks, "page_images": page_images,
             }  # fmt: skip
             secret = hashlib.sha256((password or "").encode()).hexdigest()
             key = f"{digest}:{secret}:{json.dumps(params, sort_keys=True)}"
@@ -495,6 +532,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     images="embed" if p["images"] else "none",
                     math=p["math"],
                     figure_text=p["figure_text"],
+                    page_breaks=p["page_breaks"],
                 ).encode(),
                 MEDIA[fmt],
                 headers,
@@ -506,7 +544,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if fmt == "csv":
             headers["Content-Disposition"] = f'attachment; filename="{stem}-tabelas.csv"'
             return tables_csv(doc).encode("utf-8-sig"), MEDIA[fmt], headers
-        body = await run_in_threadpool(_zip_bundle, doc, stem, p["math"], p["figure_text"])
+        pages = []
+        if p["page_images"] and is_pdf(data):
+            numbers = [page.number for page in doc.pages]
+            pages = await run_in_threadpool(
+                lambda: list(_page_jpegs(data, password, numbers, p["page_images"]))
+            )
+        body = await run_in_threadpool(
+            _zip_bundle, doc, stem, p["math"], p["figure_text"], p["page_breaks"], pages
+        )
         headers["Content-Disposition"] = f'attachment; filename="{stem}.zip"'
         return body, MEDIA["zip"], headers
 

@@ -231,6 +231,8 @@ Two endpoints; interactive docs at `/docs`. Every response carries the
 | `ocr` | `auto` | `auto`, `force`, `off` |
 | `math` | `unicode` | `latex` writes the math in the text as `$…$`; `latex-inline` also the display formulas |
 | `figure_text` | `true` | markdown/zip: keep the words printed inside figures |
+| `page_breaks` | `false` | markdown/zip: open every page with `<!-- página N -->` |
+| `page_images` | `0` | zip: every page drawn whole as `pages/page-N.jpg` at this dpi |
 
 Configuration through environment variables — see [`.env.example`](.env.example).
 

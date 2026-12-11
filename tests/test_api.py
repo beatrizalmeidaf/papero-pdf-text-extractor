@@ -155,6 +155,35 @@ def test_zip_bundle(client, structured_pdf):
     assert any(n.startswith("images/") and n.endswith(".png") for n in names)
 
 
+def test_page_breaks_open_every_page(client, sample_pdf):
+    import io
+    import re
+    import zipfile
+
+    md = post(client, sample_pdf, format="markdown", page_breaks="true").text
+    assert re.findall(r"<!-- página (\d+) -->", md) == ["1", "2", "3", "4", "5"]
+    assert md.startswith("<!-- página 1 -->")
+    assert "<!-- página" not in post(client, sample_pdf, format="markdown").text
+    r = post(client, sample_pdf, format="zip", page_breaks="true")
+    z = zipfile.ZipFile(io.BytesIO(r.content))
+    assert z.read("doc.md").decode().count("<!-- página") == 5
+
+
+def test_zip_with_page_images(client, sample_pdf):
+    import io
+    import zipfile
+
+    r = post(client, sample_pdf, format="zip", page_images="72", pages="2-3")
+    names = zipfile.ZipFile(io.BytesIO(r.content)).namelist()
+    assert [n for n in names if n.startswith("pages/")] == ["pages/page-2.jpg", "pages/page-3.jpg"]
+    assert not any(
+        n.startswith("pages/")
+        for n in zipfile.ZipFile(
+            io.BytesIO(post(client, sample_pdf, format="zip").content)
+        ).namelist()
+    )
+
+
 def test_cache_hit(client, structured_pdf):
     first = post(client, structured_pdf, pages="1")
     second = post(client, structured_pdf, pages="1")

@@ -244,10 +244,11 @@ def to_markdown(
     """Markdown in reading order. `images`: "ref" -> images/<name>, "embed" -> data URI.
     `math="latex"` writes the math inside paragraphs as `$…$` instead of <sup>/<sub>.
     `figure_text=False` leaves out the words printed inside the figures (axis titles, map
-    names), which the image already shows."""
+    names), which the image already shows. `page_breaks` opens every page with
+    `<!-- página N -->`, the first one included."""
     out: list[str] = []
     for page in doc.pages:
-        if page_breaks and out:
+        if page_breaks:
             out.append(f"<!-- página {page.number} -->")
         blocks = page.blocks if furniture else page.content
         prev: Block | None = None
