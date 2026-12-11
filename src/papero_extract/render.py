@@ -19,12 +19,15 @@ if TYPE_CHECKING:
 
 ImageMode = Literal["ref", "embed", "none"]
 # How math in running text is written: as it reads ("x² + 1 = 0") or as LaTeX ("$x^{2} + 1 = 0$").
-MathMode = Literal["unicode", "latex"]
+# "latex-inline": LaTeX too, with the formulas set apart written as `$…$` on their own line (the
+# way hand-typed question banks do it) instead of `$$…$$`.
+MathMode = Literal["unicode", "latex", "latex-inline"]
 
 
 # ----------------------------------------------------------------------------- text
 def blocks_to_text(blocks: Iterable[Block], math: MathMode = "unicode") -> str:
-    latex = math == "latex"
+    latex = math != "unicode"
+    fence = "$" if math == "latex-inline" else "$$"
     parts = []
     for b in blocks:
         text = inline_latex(b.text) if latex and b.type not in ("formula", "code") else b.text
@@ -33,8 +36,8 @@ def blocks_to_text(blocks: Iterable[Block], math: MathMode = "unicode") -> str:
         elif b.type == "list_item":
             parts.append("  " * (b.level or 0) + f"{b.marker or '-'} {text}")
         elif b.type == "formula":
-            body = f"$${b.latex or b.text}$$" if latex else b.text
-            parts.append(body + (f"  {b.number}" if b.number else ""))
+            body = f"{fence}{b.latex or b.text}{fence}" if latex else b.text
+            parts.append((f"{b.marker} " if b.marker else "") + body + (f"  {b.number}" if b.number else ""))
         elif text:
             parts.append(text)
     return "\n\n".join(p for p in parts if p.strip())
@@ -44,7 +47,7 @@ def to_text(doc: Document, *, math: MathMode = "unicode") -> str:
     """Plain text in reading order. `math="latex"` writes formulas as `$$…$$` and the math
     inside paragraphs as `$…$`."""
     pages = (blocks_to_text(p.content, math) for p in doc.pages)
-    return "\n\n".join(t for t in pages if t.strip())
+    return _unmarked("\n\n".join(t for t in pages if t.strip()))
 
 
 # ----------------------------------------------------------------------------- markdown
@@ -100,7 +103,7 @@ def _emphasis(text: str, bold: bool, italic: bool) -> str:
 
 def md_inline(b: Block, math: MathMode = "unicode") -> str:
     """Inline formatting as Markdown: **bold**, *italic*, <sup>/<sub>; kept line breaks."""
-    if math == "latex":
+    if math != "unicode":
         return _md_inline_latex(b)
     if not b.runs:
         return b.text.replace("\n", "  \n")
@@ -120,14 +123,22 @@ def md_inline(b: Block, math: MathMode = "unicode") -> str:
     return "".join(out).replace("\n", "  \n")
 
 
+_HOLD = 0xE100  # private-use placeholders for stacked fractions while the math is found
+
+
 def _md_inline_latex(b: Block) -> str:
     """The block with its math as `$…$` (exponents and indices inside it), bold and italic
     kept on the words around."""
     text = ""
     looks: list[tuple[bool, bool]] = []  # (bold, italic) of each character
+    stacked: list[str] = []  # LaTeX of the stacked fractions, each held by one placeholder
     for r in b.runs or [{"text": b.text}]:
         t = r["text"]
-        if r.get("script"):
+        if r.get("latex"):
+            lead, trail = t[: len(t) - len(t.lstrip())], t[len(t.rstrip()) :]
+            t = lead + chr(_HOLD + len(stacked)) + trail
+            stacked.append(r["latex"])
+        elif r.get("script"):
             script = script_text(t.strip(), r["script"] == "super")
             t = script + (" " if t[-1:].isspace() else "")
         text += t
@@ -146,7 +157,10 @@ def _md_inline_latex(b: Block) -> str:
     for start, end in math_spans(text):
         out.append(plain(at, start) + "$" + latexify(text[start:end]) + "$")
         at = end
-    return ("".join(out) + plain(at, len(text))).replace("\n", "  \n")
+    md = "".join(out) + plain(at, len(text))
+    for k, latex in enumerate(stacked):
+        md = md.replace(chr(_HOLD + k), "$" + latex + "$")
+    return md.replace("\n", "  \n")
 
 
 def html_inline(b: Block) -> str:
@@ -184,9 +198,11 @@ def html_style(b: Block) -> str:
     return f' style="{";".join(css)}"' if css else ""
 
 
-def block_markdown(b: Block, images: ImageMode = "ref", math: MathMode = "unicode") -> str:
+def block_markdown(
+    b: Block, images: ImageMode = "ref", math: MathMode = "unicode", figure_text: bool = True
+) -> str:
     t = b.type
-    text = inline_latex(b.text) if math == "latex" else b.text
+    text = inline_latex(b.text) if math != "unicode" else b.text
     if t == "heading":
         return "#" * min(6, max(1, b.level or 2)) + " " + text.replace("\n", " ")
     if t == "list_item":
@@ -199,13 +215,17 @@ def block_markdown(b: Block, images: ImageMode = "ref", math: MathMode = "unicod
         return md_table(b.rows)
     if t == "formula":
         latex = b.latex or b.text
+        if b.marker:  # an option that is a formula: "A $…$", on its line like the others
+            return f"{b.marker} ${latex}$"
+        if math == "latex-inline":
+            return f"${latex}$" + (f"  {b.number}" if b.number else "")
         tag = f" \\tag{{{b.number.strip('()')}}}" if b.number else ""
         return f"$$\n{latex}{tag}\n$$"
     if t == "figure":
         alt = (b.caption or "figura").replace("]", ")").replace("\n", " ")[:120]
         img = _image_md(b, images, alt)
         out = img or f"<!-- figura: {alt} -->"
-        words = figure_words(b.text)
+        words = figure_words(b.text) if figure_text else []
         if words:
             out += "\n\n" + "\n".join(f"> {ln}" for ln in words)
         return out
@@ -223,9 +243,12 @@ def to_markdown(
     page_breaks: bool = False,
     furniture: bool = False,
     math: MathMode = "unicode",
+    figure_text: bool = True,
 ) -> str:
     """Markdown in reading order. `images`: "ref" -> images/<name>, "embed" -> data URI.
-    `math="latex"` writes the math inside paragraphs as `$…$` instead of <sup>/<sub>."""
+    `math="latex"` writes the math inside paragraphs as `$…$` instead of <sup>/<sub>.
+    `figure_text=False` leaves out the words printed inside the figures (axis titles, map
+    names), which the image already shows."""
     out: list[str] = []
     for page in doc.pages:
         if page_breaks and out:
@@ -233,17 +256,27 @@ def to_markdown(
         blocks = page.blocks if furniture else page.content
         prev: Block | None = None
         for b in blocks:
-            md = block_markdown(b, images, math)
+            md = block_markdown(b, images, math, figure_text)
             if not md.strip():
                 continue
             # Consecutive list items stay tight. "a) …" is not a list to Markdown, which would
             # run such lines together: they end in a hard break.
             if prev is not None and prev.type == "list_item" and b.type == "list_item" and out:
                 out[-1] += ("\n" if _MD_LIST.match(md) else "  \n") + md
+            elif prev is not None and b.type == "figure" and _OPTION_LETTER.fullmatch(prev.text or "") and out:
+                out[-1] += " " + md  # an option that is a drawing: "A ![figura](…)"
             else:
                 out.append(md)
             prev = b
-    return "\n\n".join(out).strip() + "\n"
+    return _unmarked("\n\n".join(out).strip()) + "\n"
+
+
+_OPTION_LETTER = re.compile(r"\s*\(?[A-Ea-e][).]?\s*")
+
+
+def _unmarked(text: str) -> str:
+    """No marker of a stacked fraction is left in what is written: "1⁄2" reads "1/2"."""
+    return text.replace("\u2044", "/").replace("\u2063", "").replace("\u2064", "")
 
 
 # ----------------------------------------------------------------------------- html

@@ -397,10 +397,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             True, description="fast: remover cabeçalhos/rodapés repetidos"
         ),
         dehyphenate: bool = Query(False, description="fast: juntar palavras hifenizadas"),
-        math_mode: Literal["unicode", "latex"] = Query(
+        math_mode: Literal["unicode", "latex", "latex-inline"] = Query(
             "unicode",
             alias="math",
-            description="markdown/text: 'latex' escreve a matemática do texto como $…$",
+            description=(
+                "markdown/text: 'latex' escreve a matemática do texto como $…$; "
+                "'latex-inline' também as fórmulas isoladas ($…$ em vez de $$…$$)"
+            ),
         ),
     ):
         if state["inflight"] >= settings.job_limit:

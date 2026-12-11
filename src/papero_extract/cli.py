@@ -211,9 +211,10 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
 
     math_option = {
-        "choices": ("unicode", "latex"),
+        "choices": ("unicode", "latex", "latex-inline"),
         "default": "unicode",
-        "help": "matemática no texto: como se lê (x² + 1) ou em LaTeX ($x^{2} + 1$)",
+        "help": "matemática no texto: como se lê (x² + 1) ou em LaTeX ($x^{2} + 1$); "
+        "latex-inline escreve também as fórmulas isoladas como $…$",
     }
     ex = sub.add_parser("extract", help="extrair texto e estrutura de um arquivo")
     ex.add_argument("file")

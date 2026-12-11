@@ -57,12 +57,16 @@ def gutters(boxes: Sequence[Box]) -> list[tuple[float, float]]:
             b = a
             while b < j and cover[b] <= floor + peak * 0.02:
                 b += 1
+            sides = min(max(cover[:a]), max(cover[b:])) if 0 < a and b < n else 0.0
+            # A clean, wide gutter also stands beside a column that is mostly pictures and
+            # so holds little text (a question that is all diagram next to a full column).
+            clean = floor == 0 and (b - a) * STEP >= 10 and sides >= max(peak * 0.12, 40)
             if (
                 a > 0
                 and b < n
                 and (b - a) * STEP >= MIN_GUTTER
-                and min(max(cover[:a]), max(cover[b:])) >= max(peak, whole * 0.6) * 0.25
-                and floor <= min(max(cover[:a]), max(cover[b:])) * 0.4
+                and (sides >= max(peak, whole * 0.6) * 0.25 or clean)
+                and floor <= sides * 0.4
             ):
                 out.append((left + a * STEP, left + b * STEP))
             a = b

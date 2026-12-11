@@ -1,9 +1,9 @@
 // Math inside running text, as LaTeX: "Se tg x − cotg x = 1, então…" ->
-// "Se $\operatorname{tg} x - \operatorname{cotg} x = 1$, então…".
+// "Se ${tg} x - {cotg} x = 1$, então…".
 // The browser side of src/papero_extract/mathtext.py (the reasoning is there): keep both in
 // sync — tests/js/parity.mjs compares them.
 
-import { LATEX, SUB_FROM, SUB_TO, SUP_FROM, SUP_TO, latexEscape } from "./symbols.js";
+import { LATEX, SUB_FROM, SUB_TO, SUP_FROM, SUP_TO, latexEscape, latexRepair, sqrtArgs } from "./symbols.js";
 
 const reverse = (from, to) => new Map([...to].map((c, i) => [c, from[i]]));
 const SUP = reverse(SUP_FROM, SUP_TO); // "²" -> "2"
@@ -27,11 +27,10 @@ const UNITS = new Set(["mol", "cm", "mm", "km", "dm", "nm", "kg", "mg", "ml", "c
 const nameOf = (w) => {
   const low = w.toLowerCase();
   if (LATEX_FUNCS.has(low)) return `\\${low} `;
-  return FUNCS.has(low) || UNITS.has(w) || w !== low ? `\\operatorname{${w}}` : w; // "tg", "mol", "Mn", "mmHg"
+  return FUNCS.has(low) || UNITS.has(w) || w !== low ? `{${w}}` : w; // "tg", "mol", "Mn", "mmHg"
 };
 // A name inside the math ("tg", "mol") — not the letters of an index: "a_(ij)".
 const WORD = /(?<![\\A-Za-z])(?<![\^_]\()[A-Za-z]{2,}/g;
-const ROOT = /\\sqrt\s*(\([^()]*\)|[0-9]+|[A-Za-z0-9])/g;
 const SUP_RUN = new RegExp(`[${[...SUP.keys()].join("")}]+`, "gu");
 const SUB_RUN = new RegExp(`[${[...SUB.keys()].join("")}]+`, "gu");
 
@@ -45,20 +44,38 @@ function innerOf(core) {
   return core;
 }
 
+// Letters and digits of the math alphabets (𝑛, 𝜃, 𝐁, 𝟐) as plain ones.
+const foldMath = (text) =>
+  [...text].map((c) => { const cp = c.codePointAt(0); return cp >= 0x1d400 && cp <= 0x1d7ff ? c.normalize("NFKC") : c; }).join("");
+
 function kindOf(inner) {
+  const folded = foldMath(inner);
+  const kind = plainKindOf(folded);
+  // A letter of a math alphabet is math by the font it was set in: "𝑛₂", "𝐸", "𝑠𝑒𝑛".
+  if ((kind === "word" || kind === "ident" || kind === "var") && folded !== inner) {
+    return FUNCS.has(folded.toLowerCase()) ? "func" : "expr";
+  }
+  return kind;
+}
+
+function plainKindOf(inner) {
   const chars = [...inner];
   if (!chars.length) return "word";
   if (chars.every((c) => STRONG_OPS.has(c))) return "op";
   if (inner === "-") return "wop";
+  if (inner === "/") return "wop"; // a division set apart, "(1 + cos x) / 2" — or "e / ou"
   if (NUM.test(inner) || COEF.test(inner)) return "num";
   if (chars.length === 1) {
     if (SYMBOLS.has(inner)) return "expr";
     return ASCII_ALNUM.has(inner) ? "var" : "word";
   }
   if (FUNCS.has(inner.toLowerCase())) return "func";
+  const call = /^([A-Za-z]{2,5})\([^()]+\)$/.exec(inner);
+  if (call && FUNCS.has(call[1].toLowerCase())) return "expr"; // "cos(x)", "log(2)"
   if (GROUP.test(inner)) return "num";
-  if (chars.every((c) => EXPR_CHARS.has(c)) && chars.some((c) => ASCII_ALNUM.has(c))) {
-    if (chars.some((c) => SYMBOLS.has(c)) || CALL.test(inner)) return "expr";
+  // (A Greek letter is an operand too: "λ₁", "Δt".)
+  if (chars.every((c) => EXPR_CHARS.has(c)) && chars.some((c) => ASCII_ALNUM.has(c) || LATEX[c])) {
+    if (chars.some((c) => SYMBOLS.has(c)) || CALL.test(inner) || inner.includes("_(")) return "expr"; // (an index written out, "i_(bat)")
     // Only an exponent or an index says so: "cm³", "H₂O" — but not "method¹" (a note).
     const short = (inner.match(/[A-Za-z]+/g) || []).every((w) => w.length <= 3);
     if (short && chars.some((c) => SCRIPTS.has(c))) return "expr";
@@ -114,17 +131,22 @@ export function mathSpans(text) {
 
 const unbracket = (group) => (group.startsWith("(") && group.endsWith(")") ? group.slice(1, -1) : group);
 
-// A stretch of math, as text, to LaTeX: "10⁶" -> "10^{6}", "tg x" -> "\operatorname{tg} x".
+// A stretch of math, as text, to LaTeX: "10⁶" -> "10^{6}", "tg x" -> "{tg} x".
+// A stacked fraction still marked as such ("⁣1⁄25⁤"): numerator ⁄ denominator.
+// (the stop after it is the sentence's: "2⁄3.")
+const MARKED_FRACTION = /\u2063?(\([^()]*\)|[^\s()\u2044\u2063\u2064]+)\u2044(\([^()]*\)|[^\s()\u2044\u2063\u2064]*[^\s()\u2044\u2063\u2064.,;:])\u2064?/g;
 export function latexify(piece) {
-  return latexEscape(piece)
-    .replace(WORD, nameOf)
-    .replace(ROOT, (_, a) => `\\sqrt{${unbracket(a)}}`)
+  // Roots first ("√(2 − √3)"), so a fraction sees no brackets.
+  const out = sqrtArgs(latexEscape(foldMath(piece)).replace(WORD, nameOf));
+  return latexRepair(out
+    .replace(MARKED_FRACTION, (_, a, b) => `\\frac{${unbracket(a)}}{${unbracket(b)}}`)
+    .replace(/\u2044/g, "/").replace(/[\u2063\u2064]/g, "")
     .replace(SUP_RUN, (run) => `^{${[...run].map((c) => SUP.get(c)).join("")}}`)
     .replace(SUB_RUN, (run) => `_{${[...run].map((c) => SUB.get(c)).join("")}}`)
     .replace(/([\^_])\(([^()]*)\)/g, "$1{$2}")
-    .replace(/(?<=[0-9]),(?=[0-9])/g, "{,}")
+    .replace(/(\^\{[^{}]*\})\s*\^\{\\circ\}/g, "$1\\,{}^{\\circ}") // "10⁻⁷°C": the degree takes its own base
     .replace(/ +/g, " ")
-    .trim();
+    .trim());
 }
 
 // `text` with each stretch of math written as `$…$`.
@@ -140,6 +162,12 @@ export function inlineLatex(text) {
 // A raised or lowered run as text: "2" -> "²" when every character has that form, else "^(…)".
 // In an index, the state of matter is written plainly: "2(g)" -> "₂(g)".
 export function scriptText(core, up) {
+  if (up || core.startsWith("–")) core = core.replace(/–/g, "−"); // "10^(–7)": a minus
+  if (up && /[oº]$/.test(core) && !/\p{L}/u.test(core.slice(-2, -1))) {
+    // A raised "o" after a number is the degree sign: "10⁻⁷ °C", "30o".
+    const head = core.slice(0, -1);
+    return (head ? scriptText(head, true) : "") + "°";
+  }
   const from = up ? SUP_FROM : SUB_FROM, to = [...(up ? SUP_TO : SUB_TO)];
   const convert = (t) => ([...t].every((c) => from.includes(c)) ? [...t].map((c) => to[from.indexOf(c)]).join("") : null);
   const state = up ? null : /\((s|l|ℓ|g|aq|v|c)\)$/.exec(core);

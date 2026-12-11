@@ -1,5 +1,5 @@
 """Math inside running text, as LaTeX: "Se tg x − cotg x = 1, então…" ->
-"Se $\\operatorname{tg} x - \\operatorname{cotg} x = 1$, então…".
+"Se ${tg} x - {cotg} x = 1$, então…".
 
 Many documents set their math in the text font (a Word exam in Times New Roman), so the
 font says nothing: a stretch of text is math by what it is made of — an operator between
@@ -12,8 +12,18 @@ Mirrored in `web/assets/mathtext.js` — keep both in sync (tests/js/parity.mjs 
 from __future__ import annotations
 
 import re
+import unicodedata
 
-from .symbols import LATEX, SUBSCRIPT, SUPERSCRIPT, latex_escape, to_subscript, to_superscript
+from .symbols import (
+    LATEX,
+    SUBSCRIPT,
+    SUPERSCRIPT,
+    latex_escape,
+    latex_repair,
+    sqrt_args,
+    to_subscript,
+    to_superscript,
+)
 
 _SUP = {chr(v): chr(k) for k, v in SUPERSCRIPT.items()}  # "²" -> "2"
 _SUB = {chr(v): chr(k) for k, v in SUBSCRIPT.items()}
@@ -38,6 +48,7 @@ _NUM = re.compile(r"^[+\-−]?[0-9]+(?:[.,][0-9]+)*%?$")
 _COEF = re.compile(r"^[+\-−]?[0-9]+(?:[.,][0-9]+)*[A-Za-z]$")  # "2x"
 _IDENT = re.compile(r"^[A-Za-z][A-Za-z0-9]{1,2}$")  # "Mn", "pH": math only beside an operator
 _CALL = re.compile(r"^[A-Za-z]\([^()]*\)$")  # "f(x)"
+_FUNC_CALL = re.compile(r"^([A-Za-z]{2,5})\([^()]+\)$")  # "cos(x)"
 _GROUP = re.compile(r"^\([A-Za-z0-9]+\)$")  # "(x)", "(2)": an argument when math is around it
 # Lower-case names set upright; other lower-case letters together are a product: "ax", "mc".
 _UNITS = frozenset({
@@ -46,17 +57,20 @@ _UNITS = frozenset({
 _LETTERS = re.compile(r"[A-Za-z]+")
 # A name inside the math ("tg", "mol") — not the letters of an index: "a_(ij)".
 _WORD = re.compile(r"(?<![\\A-Za-z])(?<![\^_]\()[A-Za-z]{2,}")
-_ROOT = re.compile(r"\\sqrt\s*(\([^()]*\)|[0-9]+|[A-Za-z0-9])")
 _SUP_RUN = re.compile("[" + "".join(_SUP) + "]+")
 _SUB_RUN = re.compile("[" + "".join(_SUB) + "]+")
 _SCRIPT_GROUP = re.compile(r"([\^_])\(([^()]*)\)")
-_DECIMAL = re.compile(r"(?<=[0-9]),(?=[0-9])")
 _STATE = re.compile(r"\((s|l|ℓ|g|aq|v|c)\)$")  # state of matter, set in the index: "CO2(g)"
 
 
 def script_text(core: str, up: bool) -> str:
     """A raised or lowered run as text: "2" -> "²" when every character has that form, else
     "^(…)". In an index, the state of matter is written plainly: "2(g)" -> "₂(g)"."""
+    core = core.replace("–", "−") if up or core[:1] == "–" else core  # "10^(–7)": a minus
+    if up and core[-1:] in ("o", "º") and not core[-2:-1].isalpha():
+        # A raised "o" after a number is the degree sign: "10⁻⁷ °C", "30o".
+        head = core[:-1]
+        return (script_text(head, True) if head else "") + "°"
     state = None if up else _STATE.search(core)
     if state:
         head = core[: state.start()]
@@ -82,13 +96,31 @@ def _inner(core: str) -> str:
     return core
 
 
+def _fold_math(text: str) -> str:
+    """Letters and digits of the math alphabets (𝑛, 𝜃, 𝐁, 𝟐) as plain ones."""
+    return "".join(
+        unicodedata.normalize("NFKC", c) if 0x1D400 <= ord(c) <= 0x1D7FF else c for c in text
+    )
+
+
 def _kind(inner: str) -> str:
+    folded = _fold_math(inner)
+    kind = _plain_kind(folded)
+    # A letter of a math alphabet is math by the font it was set in: "𝑛₂", "𝐸", "𝑠𝑒𝑛".
+    if kind in ("word", "ident", "var") and folded != inner:
+        return "func" if folded.lower() in _FUNCS else "expr"
+    return kind
+
+
+def _plain_kind(inner: str) -> str:
     if not inner:
         return "word"
     if all(c in _STRONG_OPS for c in inner):
         return "op"
     if inner == "-":
         return "wop"
+    if inner == "/":
+        return "wop"  # a division set apart, "(1 + cos x) / 2" — or "e / ou"
     if _NUM.match(inner) or _COEF.match(inner):
         return "num"
     if len(inner) == 1:
@@ -97,11 +129,15 @@ def _kind(inner: str) -> str:
         return "var" if inner in _ASCII_ALNUM else "word"
     if inner.lower() in _FUNCS:
         return "func"
+    call = _FUNC_CALL.match(inner)
+    if call and call.group(1).lower() in _FUNCS:
+        return "expr"  # "cos(x)", "log(2)"
     if _GROUP.match(inner):
         return "num"
-    if all(c in _EXPR_CHARS for c in inner) and any(c in _ASCII_ALNUM for c in inner):
-        if any(c in _SYMBOLS for c in inner) or _CALL.match(inner):
-            return "expr"
+    # (A Greek letter is an operand too: "λ₁", "Δt".)
+    if all(c in _EXPR_CHARS for c in inner) and any(c in _ASCII_ALNUM or c in LATEX for c in inner):
+        if any(c in _SYMBOLS for c in inner) or _CALL.match(inner) or "_(" in inner:
+            return "expr"  # (an index written out, "i_(bat)", is math too)
         # Only an exponent or an index says so: "cm³", "H₂O" — but not "method¹" (a note).
         short = all(len(w) <= 3 for w in _LETTERS.findall(inner))
         if short and any(c in _SCRIPTS for c in inner):
@@ -177,19 +213,33 @@ def _name(match: re.Match) -> str:
     if low in _LATEX_FUNCS:
         return "\\" + low + " "
     if low in _FUNCS or word in _UNITS or word != low:  # "tg", "mol", "Mn", "mmHg"
-        return "\\operatorname{" + word + "}"
+        return "{" + word + "}"  # braced, as hand-typed exams write it: "{CO}_{2}", "{km}^{2}"
     return word
 
 
+# A stacked fraction still marked as such ("⁣1⁄25⁤"): numerator ⁄ denominator (the stop after
+# it is the sentence's: "2⁄3.").
+_MARKED_FRACTION = re.compile("\u2063?(\\([^()]*\\)|[^\\s()\u2044\u2063\u2064]+)\u2044(\\([^()]*\\)|[^\\s()\u2044\u2063\u2064]*[^\\s()\u2044\u2063\u2064.,;:])\u2064?")
+
+
+def _unbracketed(group: str) -> str:
+    return group[1:-1] if group.startswith("(") and group.endswith(")") else group
+
+
 def latexify(piece: str) -> str:
-    """A stretch of math, as text, to LaTeX: "10⁶" -> "10^{6}", "tg x" -> "\\operatorname{tg} x"."""
-    out = _WORD.sub(_name, latex_escape(piece))
-    out = _ROOT.sub(lambda m: "\\sqrt{" + _unbracket(m.group(1)) + "}", out)
+    """A stretch of math, as text, to LaTeX: "10⁶" -> "10^{6}", "tg x" -> "{tg} x"."""
+    out = _WORD.sub(_name, latex_escape(_fold_math(piece)))
+    out = sqrt_args(out)  # roots first ("√(2 − √3)"), so a fraction sees no brackets
+    out = _MARKED_FRACTION.sub(
+        lambda m: "\\frac{" + _unbracketed(m.group(1)) + "}{" + _unbracketed(m.group(2)) + "}", out
+    )
+    out = out.replace("\u2044", "/").replace("\u2063", "").replace("\u2064", "")
     out = _SUP_RUN.sub(lambda m: "^{" + "".join(_SUP[c] for c in m.group()) + "}", out)
     out = _SUB_RUN.sub(lambda m: "_{" + "".join(_SUB[c] for c in m.group()) + "}", out)
     out = _SCRIPT_GROUP.sub(lambda m: m.group(1) + "{" + m.group(2) + "}", out)
-    out = _DECIMAL.sub("{,}", out)
-    return re.sub(r" +", " ", out).strip()
+    # "10⁻⁷°C": two exponents in a row do not compile; the degree takes its own base.
+    out = re.sub(r"(\^\{[^{}]*\})\s*\^\{\\circ\}", r"\1\\,{}^{\\circ}", out)
+    return latex_repair(re.sub(r" +", " ", out).strip())
 
 
 def inline_latex(text: str) -> str:

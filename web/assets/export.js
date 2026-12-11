@@ -14,22 +14,24 @@ export const tablesOf = (doc) => allBlocks(doc).filter((b) => b.type === "table"
 export const imagesOf = (doc) => allBlocks(doc).filter((b) => b.image && b.image.data);
 
 // ---------------------------------------------------------------- text
-// `math`: "unicode" (as it reads: "x² + 1 = 0") or "latex" ("$x^{2} + 1 = 0$").
+// `math`: "unicode" (as it reads: "x² + 1 = 0") or "latex" ("$x^{2} + 1 = 0$"); "latex-inline"
+// also writes the formulas set apart as `$…$` (the way hand-typed question banks do it).
 export function blocksToText(blocks, math = "unicode") {
-  const latex = math === "latex";
+  const latex = math !== "unicode";
+  const fence = math === "latex-inline" ? "$" : "$$";
   return blocks
     .map((b) => {
       const text = latex && b.type !== "formula" && b.type !== "code" ? inlineLatex(b.text || "") : b.text || "";
       if (b.type === "table" && b.rows) return b.rows.map((r) => r.map((c) => c.replace(/\n/g, " ")).join("\t")).join("\n");
       if (b.type === "list_item") return "  ".repeat(b.level || 0) + `${b.marker || "-"} ${text}`;
-      if (b.type === "formula") return (latex ? `$$${b.latex || b.text}$$` : b.text) + (b.number ? `  ${b.number}` : "");
+      if (b.type === "formula") return (b.marker ? `${b.marker} ` : "") + (latex ? `${fence}${b.latex || b.text}${fence}` : b.text) + (b.number ? `  ${b.number}` : "");
       return text;
     })
     .filter((t) => t.trim())
     .join("\n\n");
 }
 export const toText = (doc, { math = "unicode" } = {}) =>
-  doc.pages.map((p) => blocksToText(contentBlocks(p), math)).filter((t) => t.trim()).join("\n\n");
+  unmarked(doc.pages.map((p) => blocksToText(contentBlocks(p), math)).filter((t) => t.trim()).join("\n\n"));
 
 // ---------------------------------------------------------------- markdown
 const mdCell = (t) => String(t).replace(/\|/g, "\\|").replace(/\n/g, "<br>").trim();
@@ -65,7 +67,7 @@ function emphasis(text, bold, italic) {
   return lead + t + trail;
 }
 function mdInline(b, math = "unicode") {
-  if (math === "latex") return mdInlineLatex(b);
+  if (math !== "unicode") return mdInlineLatex(b);
   if (!b.runs?.length) return (b.text || "").replace(/\n/g, "  \n");
   return b.runs.map((r) => {
     const [, lead, core, trail] = /^(\s*)([\s\S]*?)(\s*)$/.exec(r.text);
@@ -77,12 +79,17 @@ function mdInline(b, math = "unicode") {
 }
 // The block with its math as `$…$` (exponents and indices inside it), bold and italic kept on
 // the words around.
+const HOLD = 0xe100; // private-use placeholders for stacked fractions while the math is found
 function mdInlineLatex(b) {
   let text = "";
   const looks = []; // "bold,italic" of each character
+  const stacked = []; // LaTeX of the stacked fractions, each held by one placeholder
   for (const r of b.runs?.length ? b.runs : [{ text: b.text || "" }]) {
     let t = r.text;
-    if (r.script) t = scriptText(t.trim(), r.script === "super") + (/\s$/.test(t) ? " " : "");
+    if (r.latex) {
+      t = t.match(/^\s*/)[0] + String.fromCharCode(HOLD + stacked.length) + t.match(/\s*$/)[0];
+      stacked.push(r.latex);
+    } else if (r.script) t = scriptText(t.trim(), r.script === "super") + (/\s$/.test(t) ? " " : "");
     text += t;
     for (let k = 0; k < t.length; k++) looks.push(`${!!r.bold},${!!r.italic}`);
   }
@@ -104,7 +111,9 @@ function mdInlineLatex(b) {
     out += plain(at, start) + "$" + latexify(text.slice(start, end)) + "$";
     at = end;
   }
-  return (out + plain(at, text.length)).replace(/\n/g, "  \n");
+  let md = out + plain(at, text.length);
+  stacked.forEach((latex, k) => { md = md.replaceAll(String.fromCharCode(HOLD + k), "$" + latex + "$"); });
+  return md.replace(/\n/g, "  \n");
 }
 function htmlInline(b) {
   const br = (t) => esc(t).replace(/\n/g, "<br>");
@@ -125,8 +134,8 @@ function htmlStyle(b) {
   if (f.line_spacing) out.push(`line-height:${Math.round(f.line_spacing * 115) / 100}`);
   return out.length ? ` style="${out.join(";")}"` : "";
 }
-export function blockMarkdown(b, images = "ref", math = "unicode") {
-  const text = math === "latex" ? inlineLatex(b.text || "") : b.text;
+export function blockMarkdown(b, images = "ref", math = "unicode", figureText = true) {
+  const text = math !== "unicode" ? inlineLatex(b.text || "") : b.text;
   switch (b.type) {
     case "heading":
       return "#".repeat(Math.min(6, Math.max(1, b.level || 2))) + " " + text.replace(/\n/g, " ");
@@ -138,13 +147,15 @@ export function blockMarkdown(b, images = "ref", math = "unicode") {
     case "table":
       return b.rows ? mdTable(b.rows) : b.text;
     case "formula": {
+      if (b.marker) return `${b.marker} $${b.latex || b.text}$`; // an option that is a formula
+      if (math === "latex-inline") return `$${b.latex || b.text}$` + (b.number ? `  ${b.number}` : "");
       const tag = b.number ? ` \\tag{${b.number.replace(/[()]/g, "")}}` : "";
       return `$$\n${b.latex || b.text}${tag}\n$$`;
     }
     case "figure": {
       const alt = (b.caption || "figura").replace(/]/g, ")").replace(/\n/g, " ").slice(0, 120);
       let out = imageMd(b, images, alt) || `<!-- figura: ${alt} -->`;
-      const words = figureWords(b.text || "");
+      const words = figureText ? figureWords(b.text || "") : [];
       if (words.length) out += "\n\n" + words.map((l) => `> ${l}`).join("\n");
       return out;
     }
@@ -156,23 +167,29 @@ export function blockMarkdown(b, images = "ref", math = "unicode") {
       return mdInline(b, math);
   }
 }
-export function toMarkdown(doc, { images = "ref", pageBreaks = false, math = "unicode" } = {}) {
+// `figureText: false` leaves out the words printed inside the figures (the image shows them).
+const OPTION_LETTER = /^\s*\(?[A-Ea-e][).]?\s*$/;
+
+export function toMarkdown(doc, { images = "ref", pageBreaks = false, math = "unicode", figureText = true } = {}) {
   const out = [];
   doc.pages.forEach((page) => {
     if (pageBreaks && out.length) out.push(`<!-- página ${page.number} -->`);
     let prev = null;
     for (const b of contentBlocks(page)) {
-      const md = blockMarkdown(b, images, math);
+      const md = blockMarkdown(b, images, math, figureText);
       if (!md.trim()) continue;
       // Consecutive list items stay tight. "a) …" is not a list to Markdown, which would run
       // such lines together: they end in a hard break.
       if (prev && prev.type === "list_item" && b.type === "list_item" && out.length) out[out.length - 1] += (/^\s*(-|[0-9]+[.)]) /.test(md) ? "\n" : "  \n") + md;
+      else if (prev && b.type === "figure" && OPTION_LETTER.test(prev.text || "") && out.length) out[out.length - 1] += " " + md; // an option that is a drawing
       else out.push(md);
       prev = b;
     }
   });
-  return out.join("\n\n").trim() + "\n";
+  return unmarked(out.join("\n\n").trim()) + "\n";
 }
+// No marker of a stacked fraction is left in what is written: "1⁄2" reads "1/2".
+const unmarked = (text) => text.replace(/\u2044/g, "/").replace(/[\u2063\u2064]/g, "");
 
 // ---------------------------------------------------------------- html
 export const esc = (s) =>

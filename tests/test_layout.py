@@ -67,9 +67,9 @@ def test_two_column_reading_order(doc):
 def test_formulas_with_superscript_and_symbols(doc):
     formulas = doc.formulas
     assert formulas[0].text == "E = mc²"
-    assert formulas[0].latex == "E = mc^{2}" and formulas[0].number == "(1)"
+    assert formulas[0].latex == "E = mc^2" and formulas[0].number == "(1)"
     assert r"\sum" in formulas[1].latex and r"\leq" in formulas[1].latex
-    assert "$$\nE = mc^{2} \\tag{1}\n$$" in doc.to_markdown()
+    assert "$$\nE = mc^2 \\tag{1}\n$$" in doc.to_markdown()
 
 
 def test_figure_with_caption_and_crop(doc):

@@ -41,7 +41,9 @@ export function gutters(boxes) {
       while (b < j && cover[b] <= floor + peak * 0.02) b++;
       if (a > 0 && b < n && (b - a) * STEP >= MIN_GUTTER) {
         const sides = Math.min(Math.max(...cover.slice(0, a)), Math.max(...cover.slice(b)));
-        if (sides >= Math.max(peak, whole * 0.6) * 0.25 && floor <= sides * 0.4) out.push([left + a * STEP, left + b * STEP]);
+        // A clean, wide gutter also stands beside a column that is mostly pictures.
+        const clean = floor === 0 && (b - a) * STEP >= 10 && sides >= Math.max(peak * 0.12, 40);
+        if ((sides >= Math.max(peak, whole * 0.6) * 0.25 || clean) && floor <= sides * 0.4) out.push([left + a * STEP, left + b * STEP]);
       }
       a = b;
     }

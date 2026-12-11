@@ -15,30 +15,30 @@ def exam(tmp_path_factory):
 # ----------------------------------------------------------------- finding the math
 def test_math_set_in_the_text_font_is_found():
     assert inline_latex("Se tg x − cotg x = 1, então o valor de tg 2x é") == (
-        r"Se $\operatorname{tg} x - \operatorname{cotg} x = 1$, "
-        r"então o valor de $\operatorname{tg} 2x$ é"
+        r"Se ${tg} x - {cotg} x = 1$, "
+        r"então o valor de ${tg} 2x$ é"
     )
 
 
 @pytest.mark.parametrize(
     "text,expected",
     [
-        ("1,035·10⁹ e 5,5·10⁷", r"$1{,}035\cdot 10^{9}$ e $5{,}5\cdot 10^{7}$"),
+        ("1,035·10⁹ e 5,5·10⁷", r"$1,035\cdot 10^9$ e $5,5\cdot 10^7$"),
         ("y = −2√2x + 6", r"$y = -2\sqrt{2}x + 6$"),
-        ("√(h² − d²)", r"$\sqrt{h^{2} - d^{2}}$"),
-        ("CO₂(g) + H₂O(l)", r"$\operatorname{CO}_{2}(g) + H_{2}O(l)$"),
+        ("√(h² − d²)", r"$\sqrt{h^2 - d^2}$"),
+        ("CO₂(g) + H₂O(l)", r"${CO}_{2}(g) + {H}_{2}O(l)$"),
         ("f(x) = log x + 2, com x ∈ ℝ", r"$f(x) = \log x + 2$, com $x \in \mathbb{R}$"),
         # Letters together are a product, unless they are a name: a function, a unit, an element.
         (
             "Se f (x) = ax² + bx + c é tal que f (2) = 8 e f (3) = 15, então",
-            "Se $f (x) = ax^{2} + bx + c$ é tal que $f (2) = 8$ e $f (3) = 15$, então",
+            "Se $f (x) = ax^2 + bx + c$ é tal que $f (2) = 8$ e $f (3) = 15$, então",
         ),
-        ("E = mc² para 2 mol de Mn", r"$E = mc^{2}$ para 2 mol de Mn"),
+        ("E = mc² para 2 mol de Mn", r"$E = mc^2$ para 2 mol de Mn"),
         # Each value on its own: the comma between them is prose.
-        ("H = 1, C = 12 e Ar = 40", r"$H = 1$, $C = 12$ e $\operatorname{Ar} = 40$"),
+        ("H = 1, C = 12 e Ar = 40", r"$H = 1$, $C = 12$ e ${Ar} = 40$"),
         # A bracket that opens before the math stays out of it.
         ("(veja x = 2)", "(veja $x = 2$)"),
-        ("(g·mol⁻¹) Mn = 55", r"$(g\cdot \operatorname{mol}^{-1})$ $\operatorname{Mn} = 55$"),
+        ("(g·mol⁻¹) Mn = 55", r"$(g\cdot {mol}^{-1})$ ${Mn} = 55$"),
     ],
 )
 def test_stretches_of_math(text, expected):
@@ -66,19 +66,19 @@ def test_one_letter_words_are_variables_only_beside_an_operator():
 
 def test_latexify():
     assert latexify("x^(n+1) + a_(ij)") == "x^{n+1} + a_{ij}"
-    assert latexify("sen 30° ≤ α") == r"\operatorname{sen} 30^{\circ} \leq \alpha"
+    assert latexify("sen 30° ≤ α") == r"{sen} 30^{\circ} \leq \alpha"
 
 
 # ----------------------------------------------------------------- in the outputs
 def test_markdown_and_text_with_latex_math(exam):
     md = exam.to_markdown(math="latex")
-    assert r"igual a $64 \operatorname{cm}^{3}$ e a circunferência $x^{2} + y^{2} = 4$ corta" in md
-    assert r"d) $1{,}035\cdot 10^{9}$ e $5{,}5\cdot 10^{7}$" in md
-    assert r"c) $\operatorname{CO}_{2}(g) + H_{2}O(l)$" in md
+    assert r"igual a $64 {cm}^{3}$ e a circunferência $x^2 + y^2 = 4$ corta" in md
+    assert r"d) $1,035\cdot 10^9$ e $5,5\cdot 10^7$" in md
+    assert r"c) ${CO}_{2}(g) + {H}_{2}O(l)$" in md
     assert "<sup>" not in md
     text = exam.to_text(math="latex")
-    assert r"e) $5{,}000\cdot 10^{3}$ e $1{,}0\cdot 10^{6}$" in text
-    assert r"Dados: massas molares $(g\cdot \operatorname{mol}^{-1})$ $H = 1$, $C = 12$" in md
+    assert r"e) $5,000\cdot 10^3$ e $1,0\cdot 10^6$" in text
+    assert r"Dados: massas molares $(g\cdot {mol}^{-1})$ $H = 1$, $C = 12$" in md
 
 
 def test_bold_stays_on_the_words_around_the_math():
@@ -94,7 +94,7 @@ def test_bold_stays_on_the_words_around_the_math():
     ]
     block = Block("paragraph", None, text="Dados: área de 10 m² e custo de R$ 5 *", runs=runs)
     assert block_markdown(block, math="latex") == (
-        r"**Dados:** área de $10 m^{2}$ e custo de R\$ 5 \*"
+        r"**Dados:** área de $10 m^2$ e custo de R\$ 5 \*"
     )
 
 
@@ -114,4 +114,4 @@ def test_cli_math_option(tmp_path, capsys):
 
     pdf = exam_pdf(tmp_path / "exam.pdf")
     assert main(["extract", str(pdf), "--no-tika", "-q", "-f", "text", "--math", "latex"]) == 0
-    assert r"$x^{2} + y^{2} = 4$" in capsys.readouterr().out
+    assert r"$x^2 + y^2 = 4$" in capsys.readouterr().out
