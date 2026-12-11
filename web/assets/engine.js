@@ -292,6 +292,7 @@ function typesetMath(chars, g) {
     });
     if (!den.length || num.length > 40 || den.length > 40) continue;
     let raised = [];
+    let powers = [];
     if (num.length) {
       const top = Math.min(...num.map((i) => chars[i].y0)), nsz = median(num.map((i) => size(chars[i])));
       chars.forEach((c, i) => {
@@ -301,6 +302,10 @@ function typesetMath(chars, g) {
       num.push(...raised);
       for (let k = num.length - 1; k >= 0; k--) if (".,".includes(chars[num[k]].c) && cx(chars[num[k]]) > x1 - 1) num.splice(k, 1);
       num.sort((a, b) => a - b);
+      const right = num.length ? Math.max(...num.map((i) => chars[i].x1)) : x0;
+      powers = [...put.entries()].filter(([k, grp]) => !gone.has(k) && grp[0].c === FRACTION_START &&
+        x0 - 1 <= grp[0].x0 && grp[grp.length - 1].x1 <= x1 + 1 && grp[0].x0 >= right - 3 &&
+        top - nsz * 1.2 <= cy(grp[0]) && cy(grp[0]) < y - nsz * 0.3).map(([k]) => k);
     }
     for (let k = den.length - 1; k >= 0; k--) if (".,".includes(chars[den[k]].c) && cx(chars[den[k]]) > x1 - 1) den.splice(k, 1);
     if (!den.length) continue;
@@ -322,11 +327,17 @@ function typesetMath(chars, g) {
       const parts = [[FRACTION_START, chars[first]]];
       for (const part of [num, den]) {
         const group = part.map((i) => chars[i]).sort((a, b) => a.x0 - b.x0);
-        const wrap = mathGroup(group);
+        const wrap = mathGroup(group) || (part === num && powers.length > 0);
         if (part === den) parts.push([FRACTION_SLASH, chars[first]]);
         if (wrap) parts.push(["(", group[0]]);
         for (const c of group)
           parts.push([up.has(c) ? (mapChars(c.c, SUP_FROM, SUP_TO) ?? c.c) : down.has(c) ? (mapChars(c.c, SUB_FROM, SUB_TO) ?? c.c) : c.c, c]);
+        if (part === num)
+          for (const k of powers) {
+            parts.push(["^", group[0]], ["(", group[0]], ...put.get(k).map((c) => [c.c, c]), [")", group[0]]);
+            put.delete(k);
+            gone.add(k);
+          }
         if (wrap) parts.push([")", group[0]]);
       }
       parts.push([FRACTION_END, chars[first]]);
@@ -379,8 +390,16 @@ function typesetMath(chars, g) {
 }
 const bare = (group) => (group.startsWith("(") && group.endsWith(")") ? group.slice(1, -1) : group);
 const FRACTION_RE = /⁣?(\((?:[^()]|\([^()]*\))*\)|[^\s()⁄⁤⁣]+)⁄(\((?:[^()]|\([^()]*\))*\)|[^\s()⁄⁤⁣]*[^\s()⁄⁤⁣.,;:])⁤?/g;
+const INNER_FRACTION_RE = /⁣([^\s()⁄⁤⁣]+)⁄([^\s()⁄⁤⁣]*[^\s()⁄⁤⁣.,;:])⁤/g;
 function mathLatex(text) {
-  return sqrtArgs(text).replace(FRACTION_RE, (_, a, b) => `\\frac{${bare(a)}}{${bare(b)}}`);
+  const frac = (_, a, b) => `\\frac{${bare(a)}}{${bare(b)}}`;
+  text = sqrtArgs(text);
+  for (let k = 0; k < 3; k++) {
+    const inner = text.replace(INNER_FRACTION_RE, frac);
+    if (inner === text) break;
+    text = inner;
+  }
+  return text.replace(FRACTION_RE, frac).replace(/\^\((\\frac\{[^{}]*\}\{[^{}]*\})\)/g, "^{$1}");
 }
 const operatorGaps = (t) => t
   .replace(/(?<=[\p{L}\d)\]²³])([=+−<>≤≥≠]) (?=\S)/gu, " $1 ")
@@ -605,7 +624,10 @@ function mergeFragments(lines) {
     Math.max(...ln.map((c) => c.x1)), Math.max(...ln.map((c) => c.y1)),
   ]);
   const sizes = lines.map((ln) => median(ln.map(charSize)));
-  const mids = lines.map((ln) => median(ln.map((c) => (c.y0 + c.y1) / 2)));
+  const mids = lines.map((ln) => {
+    const top = Math.max(...ln.map(charSize));
+    return median(ln.filter((c) => charSize(c) >= top * 0.85).map((c) => (c.y0 + c.y1) / 2));
+  });
   const counts = lines.map((ln) => ln.length), mainLen = lines.map((ln) => ln.length);
   const byPlace = (a, b) => boxes[a][1] - boxes[b][1] || boxes[a][0] - boxes[b][0];
   const all = lines.map((_, i) => i);
@@ -692,7 +714,8 @@ function joinMarkers(spans, gaps = []) {
       const nxt = spans[i + 1];
       const sameRow = Math.min(s.y1, nxt.y1) - Math.max(s.y0, nxt.y0) > Math.min(s.height, nxt.height) * 0.4;
       const overGutter = gaps.some(([g0, g1]) => s.x1 <= g0 + 2.5 && nxt.x0 >= g1 - 2.5 && g0 - left >= 100);
-      if (sameRow && !overGutter && nxt.x0 - s.x1 >= 0 && nxt.x0 - s.x1 < Math.max(s.size, 6) * 4) {
+      const tick = /^[\d.,−-]+$/.test(nxt.text.trim()) && Math.abs(nxt.size - s.size) > s.size * 0.1;
+      if (sameRow && !overGutter && !tick && nxt.x0 - s.x1 >= 0 && nxt.x0 - s.x1 < Math.max(s.size, 6) * 4) {
         nxt.chars[0].space = 2;
         out.push(new Span([...s.chars, ...nxt.chars], s.fonts));
         i++;
@@ -1280,6 +1303,17 @@ function joinedDrawings(g, width, height) {
     .filter((c) => small.filter((b) => inside(b, c)).length >= 2 && area(c) > page * 0.01 && area(c) < page * 0.25)
     .map((c) => [...c]);
 }
+function frameSide(r, box, rules) {
+  if (r[0] === r[2]) {
+    const [a, b] = Math.abs(r[0] - box[0]) <= 3 ? [box[0], box[2]] : [box[2], box[0]];
+    if (Math.abs(r[0] - a) > 3) return false;
+    return rules.some((t) => t[0] === t[2] && Math.abs(t[0] - b) <= 3 && Math.abs(t[1] - r[1]) <= 2 && Math.abs(t[3] - r[3]) <= 2);
+  }
+  const [a, b] = Math.abs(r[1] - box[1]) <= 3 ? [box[1], box[3]] : [box[3], box[1]];
+  if (Math.abs(r[1] - a) > 3) return false;
+  return rules.some((t) => t[1] === t[3] && Math.abs(t[1] - b) <= 3 && Math.abs(t[0] - r[0]) <= 2 && Math.abs(t[2] - r[2]) <= 2);
+}
+
 function chartRegions(g, width, height, spans = []) {
   let boxes = clusterBoxes(g.ink, 6).filter((b) => area(b) > width * height * 0.01);
   boxes.push(...barCharts(g.fills || []), ...arrowDiagrams(g, width * height), ...axisPlots(g));
@@ -1295,7 +1329,8 @@ function chartRegions(g, width, height, spans = []) {
       let changed = false;
       for (const r of rules) {
         const touches = r[0] <= near[2] && r[2] >= near[0] && r[1] <= near[3] && r[3] >= near[1];
-        if (touches && inside(r, grow) && !inside(r, box)) {
+        const side = frameSide(r, box, rules);
+        if (touches && (inside(r, grow) || side) && !inside(r, box)) {
           box[0] = Math.min(box[0], r[0]); box[1] = Math.min(box[1], r[1]);
           box[2] = Math.max(box[2], r[2]); box[3] = Math.max(box[3], r[3]);
           changed = true;
@@ -1331,10 +1366,12 @@ function runsOn(s, spans, taken) {
   return spans.some((t) => t !== s && !taken.includes(t) && s.y0 - t.y1 >= 0 && s.y0 - t.y1 < s.height * 0.8 &&
     Math.abs(t.x0 - s.x0) < 3 && t.width > s.width && t.text.split(/\s+/).filter(Boolean).length >= 6);
 }
+const AXIS_TEXT = /^(?:[−-]?[\d.,]+(?:\s+[−-]?[\d.,]+)*|[\p{L}\p{N}_]{1,4}(?:\s?\([\p{L}\p{N}_]{1,2}\))?\s?\([\p{L}\p{N}_/²³°%]{1,6}\))$/u;
 function labelOf(s, box, body) {
   const t = s.text.trim();
   const rowName = s.bold && /^[IVX]{1,4}$/.test(t) && s.x1 <= box[0] + 2 && box[0] - s.x1 < 8;
-  if (!t || (s.bold && !rowName) || s.size > body * (rowName ? 1.5 : 1.05)) return false;
+  const value = AXIS_TEXT.test(t);
+  if (!t || (s.bold && !rowName) || s.size > body * (rowName ? 1.5 : value ? 1.35 : 1.05)) return false;
   if (CAPTION.test(t) || listStart(t)) return false;
   if (t.endsWith(".") && !/^[\d.,]+$/.test(t.slice(0, -1))) return false;
   const m = Math.max(s.size * 3.5, 18);
@@ -1382,6 +1419,14 @@ function optionDrawings(g, spans) {
   return out;
 }
 
+function boxGap(s, box) {
+  return Math.hypot(Math.max(box[0] - s.x1, s.x0 - box[2], 0), Math.max(box[1] - s.y1, s.y0 - box[3], 0));
+}
+function nearerOther(s, box, own, boxes) {
+  const here = boxGap(s, box);
+  return here > 0 && boxes.some((b) => b !== own && boxGap(s, b) < here);
+}
+
 function sideLetters(box, spans) {
   const letters = spans.filter((s) => s.text.trim().length === 1 && "ABCDE".includes(s.text.trim()) &&
     s.x1 <= box[0] + 3 && box[0] - s.x1 < 20 && box[1] <= (s.y0 + s.y1) / 2 && (s.y0 + s.y1) / 2 <= box[3])
@@ -1424,8 +1469,8 @@ function detectFigures(g, spans, tables, width, height, charts, body = 10) {
   const boxes = clusterBoxes([...raster, ...charts.map((b) => [...b])], 2);
   const figures = [];
   let remaining = [...spans];
-  for (let box of boxes) {
-    box = [Math.max(0, box[0]), Math.max(0, box[1]), Math.min(width, box[2]), Math.min(height, box[3])];
+  for (const raw of boxes) {
+    let box = [Math.max(0, raw[0]), Math.max(0, raw[1]), Math.min(width, raw[2]), Math.min(height, raw[3])];
     if (box[2] - box[0] < 12 || box[3] - box[1] < 12) continue;
     if (tables.some((t) => inside(box, t.bbox, 3))) continue;
     const isRaster = raster.some((r) => inside(r, box, 2) && inside(box, r, 2));
@@ -1448,7 +1493,7 @@ function detectFigures(g, spans, tables, width, height, charts, body = 10) {
       const left = letters.length ? box[0] - 3 : -Infinity;
       for (let pass = 0; pass < 3; pass++)
         for (const s of remaining) {
-          if (ins.includes(s) || s.x0 < left || !labelOf(s, box, body) || runsOn(s, remaining, ins) || sourceLine(s, remaining) || promptLine(s, remaining)) continue;
+          if (ins.includes(s) || s.x0 < left || !labelOf(s, box, body) || nearerOther(s, box, raw, boxes) || runsOn(s, remaining, ins) || sourceLine(s, remaining) || promptLine(s, remaining)) continue;
           {
             ins.push(s);
             box = [Math.min(box[0], s.x0), Math.min(box[1], s.y0), Math.max(box[2], s.x1), Math.max(box[3], s.y1)];
@@ -2272,6 +2317,21 @@ function optionFormulas(blocks) {
     b.marker = m[1];
     b.text = b.text.slice(m[0].length);
     if (b.latex) b.latex = b.latex.replace(SCRIPT_LETTER, "");
+  }
+  let changed = true;
+  while (changed) {
+    changed = false;
+    blocks.forEach((b, n) => {
+      const m = b.type === "formula" && !b.marker ? /^([A-E]) (?=\S)/.exec(b.text || "") : null;
+      if (!m) return;
+      const near = new Set(blocks.slice(Math.max(0, n - 3), n + 4).filter((x) => x !== b).map((x) => x.marker));
+      const letter = m[1];
+      if (!near.has(String.fromCharCode(letter.charCodeAt(0) - 1)) && !near.has(String.fromCharCode(letter.charCodeAt(0) + 1))) return;
+      b.marker = letter;
+      b.text = b.text.slice(m[0].length);
+      if (b.latex && b.latex.startsWith(letter + " ")) b.latex = b.latex.slice(2);
+      changed = true;
+    });
   }
 }
 

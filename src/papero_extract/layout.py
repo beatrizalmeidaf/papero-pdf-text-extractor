@@ -498,6 +498,7 @@ def _typeset_math(chars: list[Char], g: Graphics) -> list[Char]:
         if not den or len(num) > 40 or len(den) > 40:
             continue
         raised: list[int] = []
+        powers: list[int] = []
         if num:
             top = min(chars[i].y0 for i in num)
             nsize = _median(chars[i].size for i in num)
@@ -515,6 +516,17 @@ def _typeset_math(chars: list[Char], g: Graphics) -> list[Char]:
             ]
             num += raised
             num = [i for i in num if not (chars[i].c in ".," and chars[i].cx > x1 - 1)]
+            right = max(chars[i].x1 for i in num) if num else x0
+            powers = [
+                k
+                for k, grp in put.items()
+                if k not in gone
+                and grp[0].c == FRACTION_START
+                and x0 - 1 <= grp[0].x0
+                and grp[-1].x1 <= x1 + 1
+                and grp[0].x0 >= right - 3
+                and top - nsize * 1.2 <= grp[0].cy < y - nsize * 0.3
+            ]
         den = [i for i in den if not (chars[i].c in ".," and chars[i].cx > x1 - 1)]
         if not den:
             continue
@@ -552,6 +564,7 @@ def _typeset_math(chars: list[Char], g: Graphics) -> list[Char]:
                 wrap = _math_group(group)
                 if part is den:
                     parts.append((FRACTION_SLASH, chars[first].font))
+                wrap = wrap or (part is num and bool(powers))
                 if wrap:
                     parts.append(("(", group[0].font))
                 parts += [
@@ -565,6 +578,11 @@ def _typeset_math(chars: list[Char], g: Graphics) -> list[Char]:
                     )
                     for c in group
                 ]
+                if part is num:
+                    for k in powers:
+                        parts += [("^", group[0].font), ("(", group[0].font)]
+                        parts += [(c.c, c.font) for c in put.pop(k)] + [(")", group[0].font)]
+                        gone.add(k)
                 if wrap:
                     parts.append((")", group[0].font))
             parts.append((FRACTION_END, chars[first].font))
@@ -647,6 +665,7 @@ def _typeset_math(chars: list[Char], g: Graphics) -> list[Char]:
 _FRACTION = re.compile(
     r"⁣?(\((?:[^()]|\([^()]*\))*\)|[^\s()⁄⁤⁣]+)⁄(\((?:[^()]|\([^()]*\))*\)|[^\s()⁄⁤⁣]*[^\s()⁄⁤⁣.,;:])⁤?"
 )
+_INNER_FRACTION = re.compile("⁣([^\\s()⁄⁤⁣]+)⁄([^\\s()⁄⁤⁣]*[^\\s()⁄⁤⁣.,;:])⁤")
 _OPERATOR_GAP = re.compile(r"(?<=[\w)\]²³])([=+−<>≤≥≠]) (?=\S)|(?<=\S) ([=+−<>≤≥≠])(?=[\w(\[√])")
 
 
@@ -655,11 +674,20 @@ def _bare(group: str) -> str:
 
 
 def math_latex(text: str) -> str:
-    """ "5⁄12" -> "\\frac{5}{12}", "√(x+1)" -> "\\sqrt{x+1}"."""
+    """ "5⁄12" -> "\\frac{5}{12}", "√(x+1)" -> "\\sqrt{x+1}". A fraction in an exponent
+    of another one is written first."""
     text = sqrt_args(text)
-    return _FRACTION.sub(
-        lambda m: "\\frac{" + _bare(m.group(1)) + "}{" + _bare(m.group(2)) + "}", text
-    )
+
+    def frac(m: re.Match) -> str:
+        return "\\frac{" + _bare(m.group(1)) + "}{" + _bare(m.group(2)) + "}"
+
+    for _ in range(3):
+        inner = _INNER_FRACTION.sub(frac, text)
+        if inner == text:
+            break
+        text = inner
+    text = _FRACTION.sub(frac, text)
+    return re.sub(r"\^\((\\frac\{[^{}]*\}\{[^{}]*\})\)", r"^{\1}", text)
 
 
 _STATE = re.compile(r"\((s|l|ℓ|g|aq|v|c)\)$")
@@ -948,6 +976,13 @@ def _unmapped_shape(page, tp: int, i: int, u: int, cache: dict) -> str | None:
         return None
     font = pr.FPDFTextObj_GetFont(ctypes.cast(obj, pr.FPDF_PAGEOBJECT))
     key = (ctypes.cast(font, ctypes.c_void_p).value or 0, u)
+    if key not in cache and 0x1B <= u <= 0x1F:
+        try:
+            cache[key] = _ligature(page.pdf, font, u)
+        except Exception:  # noqa: BLE001 - a glyph we cannot render is one we cannot read
+            cache[key] = None
+        if cache[key] is None:
+            del cache[key]
     if key not in cache:
         left, r, b, t = (ctypes.c_double() for _ in range(4))
         pr.FPDFText_GetCharBox(
@@ -963,6 +998,54 @@ def _unmapped_shape(page, tp: int, i: int, u: int, cache: dict) -> str | None:
         except Exception:  # noqa: BLE001 - a glyph we cannot render is one we cannot read
             cache[key] = None
     return cache[key]
+
+
+_LIGATURES = ("fi", "fl", "ff", "ffi", "ffl")
+
+
+def _glyph_ink(pdf, font, codes: list[int]):
+    """The ink of `codes` set alone in `font`, on a scratch page added and removed at once."""
+    from PIL import ImageOps
+
+    scratch = pdf.new_page(400, 120)
+    try:
+        obj = pr.FPDFPageObj_CreateTextObj(pdf.raw, font, ctypes.c_float(60.0))
+        if not obj:
+            return None
+        arr = (ctypes.c_uint32 * len(codes))(*codes)
+        pr.FPDFText_SetCharcodes(obj, arr, len(codes))
+        pr.FPDFPageObj_Transform(obj, 1, 0, 0, 1, 20, 30)
+        pr.FPDFPage_InsertObject(scratch.raw, obj)
+        scratch.gen_content()
+        img = scratch.render(scale=1).to_pil().convert("L")
+    finally:
+        scratch.close()
+        pdf.del_page(len(pdf) - 1)
+    ink = ImageOps.invert(img).point(lambda v: 255 if v > 127 else 0)
+    box = ink.getbbox()
+    return ink.crop(box) if box else None
+
+
+def _ligature(pdf, font, u: int) -> str | None:
+    """A ligature glyph without Unicode (code 0x1B-0x1F in a font with a built-in encoding):
+    the letters whose drawing in the same font matches its drawing best ("fl", "ffi"…)."""
+    glyph = _glyph_ink(pdf, font, [u])
+    if glyph is None:
+        return None
+    scores = []
+    for name in _LIGATURES:
+        letters = _glyph_ink(pdf, font, [ord(c) for c in name])
+        if letters is None:
+            continue
+        a = list(glyph.getdata())
+        b = list(letters.resize(glyph.size).getdata())
+        both = sum(1 for x, y in zip(a, b, strict=True) if x and y)
+        either = sum(1 for x, y in zip(a, b, strict=True) if x or y)
+        scores.append((both / max(either, 1), name))
+    scores.sort(reverse=True)
+    if scores and scores[0][0] >= 0.75 and (len(scores) < 2 or scores[0][0] - scores[1][0] >= 0.08):
+        return scores[0][1]
+    return None
 
 
 def _join_bracket_pieces(chars: list[Char], pieces: list[tuple]) -> list[Char]:
@@ -1439,7 +1522,7 @@ def _merge_fragments(lines: list[list[Char]]) -> list[list[Char]]:
         for ln in lines
     ]
     sizes = [_median(c.size for c in ln) for ln in lines]
-    mids = [_median(c.cy for c in ln) for ln in lines]
+    mids = [_median(c.cy for c in ln if c.size >= max(k.size for k in ln) * 0.85) for ln in lines]
     counts = [len(ln) for ln in lines]
     main_len = list(counts)
 
@@ -1556,7 +1639,16 @@ def _join_markers(spans: list[Span], gaps=()) -> list[Span]:
             over_gutter = any(
                 s.x1 <= g0 + 2.5 and nxt.x0 >= g1 - 2.5 and g0 - left >= 100 for g0, g1 in gaps
             )
-            if same_row and not over_gutter and 0 <= nxt.x0 - s.x1 < max(s.size, 6) * 4:
+            tick = (
+                re.fullmatch(r"[\d.,−-]+", nxt.text.strip())
+                and abs(nxt.size - s.size) > s.size * 0.1
+            )
+            if (
+                same_row
+                and not over_gutter
+                and not tick
+                and 0 <= nxt.x0 - s.x1 < max(s.size, 6) * 4
+            ):
                 nxt.chars[0].space = 2
                 out.append(Span(s.chars + nxt.chars, s.fonts))
                 i += 2
@@ -2521,13 +2613,34 @@ def chart_regions(g: Graphics, width: float, height: float, spans=()) -> list[li
                 touches = (
                     r[0] <= near[2] and r[2] >= near[0] and r[1] <= near[3] and r[3] >= near[1]
                 )
-                if touches and _inside(r, grow) and not _inside(r, box):
+                side = _frame_side(r, box, rules)
+                if touches and (_inside(r, grow) or side) and not _inside(r, box):
                     box[0], box[1] = min(box[0], r[0]), min(box[1], r[1])
                     box[2], box[3] = max(box[2], r[2]), max(box[3], r[3])
                     changed = True
             if not changed:
                 break
     return boxes
+
+
+def _frame_side(r, box, rules) -> bool:
+    """A side of the frame a plot is drawn in, longer than the curve inside it: a rule along
+    one side of the box with its twin, as long, along the opposite side."""
+    if r[0] == r[2]:
+        a, b = (box[0], box[2]) if abs(r[0] - box[0]) <= 3 else (box[2], box[0])
+        if abs(r[0] - a) > 3:
+            return False
+        return any(
+            t[0] == t[2] and abs(t[0] - b) <= 3 and abs(t[1] - r[1]) <= 2 and abs(t[3] - r[3]) <= 2
+            for t in rules
+        )
+    a, b = (box[1], box[3]) if abs(r[1] - box[1]) <= 3 else (box[3], box[1])
+    if abs(r[1] - a) > 3:
+        return False
+    return any(
+        t[1] == t[3] and abs(t[1] - b) <= 3 and abs(t[0] - r[0]) <= 2 and abs(t[2] - r[2]) <= 2
+        for t in rules
+    )
 
 
 def without_rules_in(g: Graphics, boxes: list[list[float]]) -> Graphics:
@@ -2546,6 +2659,11 @@ def without_rules_in(g: Graphics, boxes: list[list[float]]) -> Graphics:
     )
 
 
+_AXIS_TEXT = re.compile(
+    r"[−-]?[\d.,]+(?:\s+[−-]?[\d.,]+)*|\w{1,4}(?:\s?\(\w{1,2}\))?\s?\([\w/²³°%]{1,6}\)"
+)
+
+
 def _label_of(s: Span, box: list[float], body: float) -> bool:
     """Does this text belong to the chart next to it (tick value, axis title, legend entry)?
 
@@ -2557,7 +2675,9 @@ def _label_of(s: Span, box: list[float], body: float) -> bool:
     row_name = (
         s.bold and re.fullmatch(r"[IVX]{1,4}", t) and (s.x1 <= box[0] + 2 and box[0] - s.x1 < 8)
     )
-    if not t or (s.bold and not row_name) or s.size > body * (1.5 if row_name else 1.05):
+    value = _AXIS_TEXT.fullmatch(t) is not None
+    big = 1.5 if row_name else 1.35 if value else 1.05
+    if not t or (s.bold and not row_name) or s.size > body * big:
         return False
     if _CAPTION.match(t) or _is_list_start(t):
         return False
@@ -2652,8 +2772,8 @@ def detect_figures(
     boxes = [list(b) for b in _cluster_boxes([tuple(b) for b in raster + charts], 2)]
     figures: list[Block] = []
     remaining = list(spans)
-    for box in boxes:
-        box = [max(0, box[0]), max(0, box[1]), min(width, box[2]), min(height, box[3])]
+    for raw in boxes:
+        box = [max(0, raw[0]), max(0, raw[1]), min(width, raw[2]), min(height, raw[3])]
         if box[2] - box[0] < 12 or box[3] - box[1] < 12:
             continue
         if any(_inside(box, t.bbox, 3) for t in tables):
@@ -2696,6 +2816,7 @@ def detect_figures(
                         s not in inside
                         and s.x0 >= left
                         and _label_of(s, box, body)
+                        and not _nearer_other(s, box, raw, boxes)
                         and not _runs_on(s, remaining, inside)
                         and not _source_line(s, remaining)
                         and not _prompt_line(s, remaining)
@@ -2713,6 +2834,19 @@ def detect_figures(
         ids = {id(s) for s in inside}
         remaining = [s for s in remaining if id(s) not in ids]
     return figures, remaining
+
+
+def _box_gap(s, box) -> float:
+    dx = max(box[0] - s.x1, s.x0 - box[2], 0)
+    dy = max(box[1] - s.y1, s.y0 - box[3], 0)
+    return math.hypot(dx, dy)
+
+
+def _nearer_other(s, box, own, boxes) -> bool:
+    """A label closer to another drawing than to this one (the axis of the next graph in a
+    column of graphs) belongs to that one."""
+    here = _box_gap(s, box)
+    return here > 0 and any(b is not own and _box_gap(s, b) < here for b in boxes)
 
 
 def _side_letters(box, spans) -> list[Span]:
@@ -3498,6 +3632,23 @@ def _option_formulas(blocks: list[Block]) -> None:
             b.text = b.text[m.end() :]
             if b.latex:
                 b.latex = _SCRIPT_LETTER.sub("", b.latex, count=1)
+    changed = True
+    while changed:
+        changed = False
+        for n, b in enumerate(blocks):
+            m = _BARE_OPTION.match(b.text or "") if b.type == "formula" and not b.marker else None
+            if not m:
+                continue
+            near = {x.marker for x in blocks[max(0, n - 3) : n + 4] if x is not b}
+            letter = m.group(1)
+            if {chr(ord(letter) - 1), chr(ord(letter) + 1)} & near:
+                b.marker, b.text = letter, b.text[m.end() :]
+                if b.latex and b.latex.startswith(letter + " "):
+                    b.latex = b.latex[2:]
+                changed = True
+
+
+_BARE_OPTION = re.compile(r"([A-E]) (?=\S)")
 
 
 def _letters_before_figures(blocks: list[Block]) -> None:

@@ -4,15 +4,20 @@ near the page edges, drawn fractions with indices."""
 from types import SimpleNamespace
 
 from papero_extract.layout import (
+    _AXIS_TEXT,
     Char,
     Graphics,
     _continues_list,
+    _frame_side,
     _letter_figures,
     _letters_before_figures,
     _mark_furniture,
+    _nearer_other,
+    _option_formulas,
     _segments,
     _split_at_letters,
     _typeset_math,
+    math_latex,
     segments_latex,
 )
 from papero_extract.model import Block, Document, Page
@@ -115,3 +120,44 @@ def test_short_line_of_spaced_words_keeps_its_spaces():
         ch(".", 361.0, 362.0),
     ]
     assert _segments(line, 8.8) == [("n", "D 2 e 4.")]
+
+
+def test_axis_label_goes_to_the_nearest_graph():
+    upper, lower = [349, 343, 537, 460], [351, 499, 534, 592]
+    tick = SimpleNamespace(x0=343.9, x1=351.9, y0=490.0, y1=499.0)
+    assert _nearer_other(tick, upper, upper, [upper, lower])
+    assert not _nearer_other(tick, lower, lower, [upper, lower])
+
+
+def test_axis_values_and_titles_are_recognised():
+    assert _AXIS_TEXT.fullmatch("0 20 40 60 80 100 120")
+    assert _AXIS_TEXT.fullmatch("t (s)") and _AXIS_TEXT.fullmatch("s(t) (m)")
+    assert not _AXIS_TEXT.fullmatch("Questão 13")
+
+
+def test_plot_frame_side_needs_its_twin():
+    rules = [(372, 216, 372, 319), (517, 216, 517, 319)]
+    box = [372, 268, 518, 320]
+    assert _frame_side(rules[0], box, rules)
+    assert not _frame_side(rules[0], box, rules[:1])
+
+
+def test_fraction_in_an_exponent_of_a_fraction():
+    text = "b = \u2063((40)^(\u20631\u204410\u2064))\u204480\u2064"
+    assert math_latex(text) == "b = \\frac{(40)^{\\frac{1}{10}}}{80}"
+
+
+def test_bare_letter_opening_a_formula_next_to_options_is_its_marker():
+    blocks = [
+        Block("formula", None, text="a = 100; b = 0,5", latex="a = 100; b = 0,5", marker="B"),
+        Block("formula", None, text="C a = 20; b = 1", latex="C a = 20; b = 1"),
+        Block("formula", None, text="D a = 20; b = 2", latex="D a = 20; b = 2"),
+    ]
+    _option_formulas(blocks)
+    assert [(b.marker, b.latex) for b in blocks[1:]] == [
+        ("C", "a = 20; b = 1"),
+        ("D", "a = 20; b = 2"),
+    ]
+    lone = [Block("formula", None, text="A x = 2", latex="A x = 2")]
+    _option_formulas(lone)
+    assert lone[0].marker is None
