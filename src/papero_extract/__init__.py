@@ -6,7 +6,7 @@
 >>> extract_text("contrato.pdf").text           # fastest: plain text via Tika
 """
 
-__version__ = "3.1.0"
+__version__ = "3.2.0"
 
 from .cleaning import CleanOptions, clean_pages  # noqa: E402
 from .extractor import (  # noqa: E402
