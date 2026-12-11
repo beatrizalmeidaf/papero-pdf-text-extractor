@@ -1,6 +1,6 @@
 name: GitHub Pages
 
-# Publica o app web (pasta web/) em https://<usuario>.github.io/pdf-text-extractor/
+# Publica o app web (pasta web/) em https://<usuario>.github.io/papero-pdf-text-extractor/
 # Ative uma vez em Settings → Pages → Source: "GitHub Actions".
 on:
   push:
@@ -27,7 +27,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: touch web/.nojekyll
       - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v4
         with:
           path: web
       - id: deployment
