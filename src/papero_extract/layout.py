@@ -483,7 +483,13 @@ def _typeset_math(chars: list[Char], g: Graphics) -> list[Char]:
     }
     by_x = sorted(range(len(chars)), key=lambda i: chars[i].cx)
     centres = [chars[i].cx for i in by_x]
+
+    def walled(y: float, x: float) -> bool:
+        return any(abs(vx - x) <= 1.5 and vy0 - 1.5 <= y <= vy1 + 1.5 for vx, vy0, vy1 in g.vrules)
+
     for y, x0, x1 in rules:
+        if walled(y, x0) and walled(y, x1):
+            continue
         num: list[int] = []
         den: list[int] = []
         under = by_x[bisect.bisect_left(centres, x0 - 1) : bisect.bisect_right(centres, x1 + 1)]
@@ -2806,6 +2812,8 @@ def detect_figures(
                         and list(r) not in boxes
                     ):
                         boxes.append(list(r))
+                if not any(_inside(r, box, 2) for r in raster):
+                    boxes += _drawings_beside_prose(g, box, inside)
                 continue
             inside = []
         elif not is_raster:
@@ -2834,6 +2842,25 @@ def detect_figures(
         ids = {id(s) for s in inside}
         remaining = [s for s in remaining if id(s) not in ids]
     return figures, remaining
+
+
+def _drawings_beside_prose(g: Graphics, box, spans) -> list[list[float]]:
+    """A frame of text with drawings in it (a panel of icons next to the steps that describe
+    it): the frame is prose, but the drawings clear of the text are figures of their own."""
+    marks = [
+        m
+        for m in list(g.ink) + list(g.fills)
+        if _inside(m, box, 2)
+        and _area(m) < _area(box) * 0.5
+        and not any(m[0] < s.x1 and s.x0 < m[2] and m[1] < s.y1 and s.y0 < m[3] for s in spans)
+    ]
+    out = []
+    for c in _cluster_boxes(marks, 6):
+        c = list(c)
+        clear = not any(c[0] < s.x1 and s.x0 < c[2] and c[1] < s.y1 and s.y0 < c[3] for s in spans)
+        if clear and c[2] - c[0] >= 20 and c[3] - c[1] >= 20 and _area(c) < _area(box) * 0.6:
+            out.append(c)
+    return out
 
 
 def _box_gap(s, box) -> float:

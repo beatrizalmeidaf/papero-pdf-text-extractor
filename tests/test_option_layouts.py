@@ -8,6 +8,7 @@ from papero_extract.layout import (
     Char,
     Graphics,
     _continues_list,
+    _drawings_beside_prose,
     _frame_side,
     _letter_figures,
     _letters_before_figures,
@@ -104,6 +105,26 @@ def test_drawn_fraction_keeps_the_indices_of_its_terms():
     text = "".join(c.c for c in out).strip("⁣⁤")
     assert text == "E₂⁄E₁"
     assert segments_latex([("n", "⁣E₂⁄E₁⁤")]) == "\\frac{E_2}{E_1}"
+
+
+def test_rule_between_two_cell_walls_is_a_table_border_not_a_fraction_bar():
+    chars = [
+        Char("(", 100.0, 90.0, 103.0, 100.0, 0),
+        Char("A", 103.0, 90.0, 110.0, 100.0, 0),
+        Char(")", 110.0, 90.0, 113.0, 100.0, 0),
+        Char("(", 100.0, 106.0, 103.0, 116.0, 0),
+        Char("B", 103.0, 106.0, 110.0, 116.0, 0),
+        Char(")", 110.0, 106.0, 113.0, 116.0, 0),
+    ]
+    g = Graphics(hrules=[(103.0, 95.0, 120.0)], vrules=[(95.0, 86.0, 120.0), (120.0, 86.0, 120.0)])
+    out = _typeset_math(chars, g)
+    assert "⁄" not in "".join(c.c for c in out)
+
+
+def test_drawings_in_a_text_frame_clear_of_the_text_are_figures():
+    spans = [SimpleNamespace(x0=40, y0=140, x1=150, y1=175)]
+    g = Graphics(ink=[(160, 145, 200, 170), (205, 145, 270, 170), (60, 150, 70, 160)])
+    assert _drawings_beside_prose(g, (33, 122, 277, 265), spans) == [[160, 145, 270, 170]]
 
 
 def test_short_line_of_spaced_words_keeps_its_spaces():

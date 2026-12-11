@@ -283,7 +283,9 @@ function typesetMath(chars, g) {
       ((x0 - sz * 1.5 <= c.x1 && c.x1 <= x0 + 0.5) || (x1 - 0.5 <= c.x0 && c.x0 <= x1 + sz * 1.5)) &&
       !bars.some(([, a, b]) => a - 1 <= cx(c) && cx(c) <= b + 1));
   };
+  const walled = (y, x) => g.vrules.some(([vx, vy0, vy1]) => Math.abs(vx - x) <= 1.5 && vy0 - 1.5 <= y && y <= vy1 + 1.5);
   for (const [y, x0, x1] of rules) {
+    if (walled(y, x0) && walled(y, x1)) continue;
     const num = [], den = [];
     chars.forEach((c, i) => {
       if (gone.has(i) || put.has(i) || !(x0 - 1 <= cx(c) && cx(c) <= x1 + 1)) return;
@@ -1419,6 +1421,13 @@ function optionDrawings(g, spans) {
   return out;
 }
 
+function drawingsBesideProse(g, box, spans) {
+  const hits = (m) => spans.some((s) => m[0] < s.x1 && s.x0 < m[2] && m[1] < s.y1 && s.y0 < m[3]);
+  const marks = [...g.ink, ...(g.fills || [])].filter((m) => inside(m, box, 2) && area(m) < area(box) * 0.5 && !hits(m));
+  return clusterBoxes(marks, 6).map((c) => [...c])
+    .filter((c) => !hits(c) && c[2] - c[0] >= 20 && c[3] - c[1] >= 20 && area(c) < area(box) * 0.6);
+}
+
 function boxGap(s, box) {
   return Math.hypot(Math.max(box[0] - s.x1, s.x0 - box[2], 0), Math.max(box[1] - s.y1, s.y0 - box[3], 0));
 }
@@ -1486,6 +1495,7 @@ function detectFigures(g, spans, tables, width, height, charts, body = 10) {
         for (const r of raster)
           if (!remaining.some((s) => r[0] <= (s.x0 + s.x1) / 2 && (s.x0 + s.x1) / 2 <= r[2] && r[1] <= (s.y0 + s.y1) / 2 && (s.y0 + s.y1) / 2 <= r[3]) &&
               inside(r, box, 2) && area(r) < area(box) * 0.8 && !boxes.some((b) => b.every((v, k) => v === r[k]))) boxes.push([...r]);
+        if (!raster.some((r) => inside(r, box, 2))) boxes.push(...drawingsBesideProse(g, box, ins));
         continue;
       }
       ins = [];
