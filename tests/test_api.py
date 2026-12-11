@@ -176,3 +176,50 @@ def test_math_as_latex(client, tmp_path):
     assert "$x^2 + y^2 = 4$" in post(client, pdf, format="markdown", math="latex").text
     assert "x² + y² = 4" in post(client, pdf, format="text").text
     assert post(client, pdf, format="text", math="tex").status_code == 422
+
+
+def test_zip_markdown_follows_math_and_figure_text(client, tmp_path):
+    import io
+    import zipfile
+
+    from fixtures import exam_pdf
+
+    pdf = exam_pdf(tmp_path / "exam.pdf")
+    r = post(client, pdf, format="zip", math="latex", figure_text="false")
+    assert r.status_code == 200
+    assert r.headers["X-Papero-Version"]
+    z = zipfile.ZipFile(io.BytesIO(r.content))
+    md = z.read(next(n for n in z.namelist() if n.endswith(".md"))).decode()
+    assert "$x^2 + y^2 = 4$" in md
+
+
+def test_text_layer_of_a_native_pdf(client, sample_pdf):
+    r = client.post(
+        "/v1/text-layer", files={"file": ("a.pdf", sample_pdf.read_bytes(), "application/pdf")}
+    )
+    assert r.status_code == 200
+    body = r.json()
+    assert body["kind"] == "native" and body["native"] is True
+    assert body["page_count"] == 5 and set(body["pages"]) == {"text"}
+
+
+def test_text_layer_of_an_image_only_page(client, tmp_path):
+    from fpdf import FPDF
+    from PIL import Image
+
+    img = tmp_path / "scan.png"
+    Image.new("L", (600, 800), 200).save(img)
+    pdf = FPDF()
+    pdf.add_page()
+    pdf.image(str(img), x=0, y=0, w=210, h=297)
+    path = tmp_path / "scan.pdf"
+    pdf.output(str(path))
+    body = client.post("/v1/text-layer", files={"file": ("s.pdf", path.read_bytes())}).json()
+    assert body["kind"] == "scanned" and body["native"] is False
+
+
+def test_text_layer_rejects_a_non_pdf(client, tmp_path):
+    path = tmp_path / "x.pdf"
+    path.write_bytes(b"not a pdf")
+    r = client.post("/v1/text-layer", files={"file": ("x.pdf", path.read_bytes())})
+    assert r.status_code == 422

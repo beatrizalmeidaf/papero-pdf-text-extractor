@@ -57,6 +57,7 @@ from .extractor import (
 )
 from .layout import LayoutOptions, analyze_pages
 from .render import tables_csv
+from .textlayer import text_layer
 from .tika_client import TikaUnavailableError, get_client
 
 log = logging.getLogger("papero_extract")
@@ -215,10 +216,10 @@ def web_dir() -> Path | None:
     return None
 
 
-def _zip_bundle(doc, stem: str) -> bytes:
+def _zip_bundle(doc, stem: str, math: str = "unicode", figure_text: bool = True) -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr(f"{stem}.md", doc.to_markdown(images="ref"))
+        z.writestr(f"{stem}.md", doc.to_markdown(images="ref", math=math, figure_text=figure_text))
         z.writestr(f"{stem}.txt", doc.text)
         z.writestr(f"{stem}.html", doc.to_html(images="ref"))
         z.writestr(
@@ -336,6 +337,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         }
 
     @app.post(
+        "/v1/text-layer",
+        tags=["extract"],
+        dependencies=[Depends(guard)],
+        summary="Verificar se o PDF tem camada de texto legível",
+    )
+    async def text_layer_route(
+        file: UploadFile = File(..., description="PDF"),
+        password: str | None = Form(None, description="Senha, se o PDF for protegido"),
+    ):
+        path = None
+        try:
+            path, _ = await run_in_threadpool(_save_upload, file.file, settings.max_file_bytes)
+            layer = await run_in_threadpool(text_layer, path, password)
+        finally:
+            if path:
+                os.unlink(path)
+        return JSONResponse(layer.to_dict(), headers={"X-Papero-Version": __version__})
+
+    @app.post(
         "/v1/extract",
         tags=["extract"],
         dependencies=[Depends(guard)],
@@ -395,6 +415,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "'latex-inline' também as fórmulas isoladas ($…$ em vez de $$…$$)"
             ),
         ),
+        figure_text: bool = Query(
+            True,
+            description="markdown/zip: incluir as palavras impressas dentro das figuras",
+        ),
     ):
         if state["inflight"] >= settings.job_limit:
             raise ApiError(
@@ -409,6 +433,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "images": images, "image_scale": image_scale, "tables": tables,
                 "formulas": formulas, "ocr": ocr, "ocr_language": ocr_language, "clean": clean,
                 "remove_headers": remove_headers, "dehyphenate": dehyphenate, "math": math_mode,
+                "figure_text": figure_text,
             }  # fmt: skip
             secret = hashlib.sha256((password or "").encode()).hexdigest()
             key = f"{digest}:{secret}:{json.dumps(params, sort_keys=True)}"
@@ -466,7 +491,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return _json(out), MEDIA["json"], headers
         if fmt == "markdown":
             return (
-                doc.to_markdown(images="embed" if p["images"] else "none", math=p["math"]).encode(),
+                doc.to_markdown(
+                    images="embed" if p["images"] else "none",
+                    math=p["math"],
+                    figure_text=p["figure_text"],
+                ).encode(),
                 MEDIA[fmt],
                 headers,
             )
@@ -477,7 +506,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if fmt == "csv":
             headers["Content-Disposition"] = f'attachment; filename="{stem}-tabelas.csv"'
             return tables_csv(doc).encode("utf-8-sig"), MEDIA[fmt], headers
-        body = await run_in_threadpool(_zip_bundle, doc, stem)
+        body = await run_in_threadpool(_zip_bundle, doc, stem, p["math"], p["figure_text"])
         headers["Content-Disposition"] = f'attachment; filename="{stem}.zip"'
         return body, MEDIA["zip"], headers
 
@@ -569,7 +598,11 @@ def _timing_headers(elapsed_ms: float, page_count: int, timings: dict | None = N
     for k, v in (timings or {}).items():
         if k != "total_ms":
             parts.append(f"{k.removesuffix('_ms')};dur={v:.1f}")
-    return {"Server-Timing": ", ".join(parts), "X-Page-Count": str(page_count)}
+    return {
+        "Server-Timing": ", ".join(parts),
+        "X-Page-Count": str(page_count),
+        "X-Papero-Version": __version__,
+    }
 
 
 app = create_app()
