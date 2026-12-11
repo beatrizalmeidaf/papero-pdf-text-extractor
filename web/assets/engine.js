@@ -137,7 +137,7 @@ function segmentsOf(chars, main) {
   for (const c of chars) { const k = Math.round(charSize(c) * 2) / 2; tally.set(k, (tally.get(k) || 0) + 1); }
   for (const [s, n] of tally) if (n >= Math.max(2, chars.length * 0.2) && s > main) main = s;
   const gaps = [];
-  for (let i = 1; i < chars.length; i++) if (chars[i].space < 2) gaps.push(chars[i].x0 - chars[i - 1].x1);
+  for (let i = 1; i < chars.length; i++) if (!chars[i].space) gaps.push(chars[i].x0 - chars[i - 1].x1);
   const tracking = gaps.length >= 3 ? Math.max(0, median(gaps)) : 0;
   const wordGap = tracking + Math.max(main, 1) * WORD_GAP_EM;
   const scripts = Math.min(...chars.map(charSize)) < main * 0.96;
@@ -243,6 +243,17 @@ function rootIndex(inside) {
   return i.y1 - i.y0 < 0.8 * size && i.y1 < base - 0.15 * size && i.x1 <= Math.min(...big.map((c) => c.x0)) + 0.5 ? small : [];
 }
 
+function fractionIndices(group, up) {
+  const size = (c) => c.y1 - c.y0, cy = (c) => (c.y0 + c.y1) / 2;
+  group = group.filter((c) => /^[\p{L}\p{N}]$/u.test(c.c));
+  if (group.length < 2) return [];
+  const big = Math.max(...group.map(size));
+  const normal = group.filter((c) => size(c) >= big * 0.9);
+  if (normal.length === group.length) return [];
+  const middle = median(normal.map(cy));
+  return group.filter((c) => !up.has(c) && size(c) < big * 0.9 && cy(c) > middle + big * 0.12);
+}
+
 function typesetMath(chars, g) {
   chars = drawnRoots(chars, g);
   const seen = new Set();
@@ -293,7 +304,15 @@ function typesetMath(chars, g) {
     }
     for (let k = den.length - 1; k >= 0; k--) if (".,".includes(chars[den[k]].c) && cx(chars[den[k]]) > x1 - 1) den.splice(k, 1);
     if (!den.length) continue;
+    const dsz = median(den.map((i) => size(chars[i]))), low = Math.max(...den.map((i) => chars[i].y1));
+    const lowered = [];
+    chars.forEach((c, i) => {
+      if (gone.has(i) || put.has(i) || num.includes(i) || den.includes(i) || !(x0 - 1 <= cx(c) && cx(c) <= x1 + 1)) return;
+      if (c.y0 >= y - 0.5 && cy(c) > y + dsz * 0.3 && c.y1 <= low + dsz * 0.6 && size(c) < dsz * 0.9) lowered.push(i);
+    });
+    den.push(...lowered);
     const up = new Set(raised.map((i) => chars[i]));
+    const down = new Set([num, den].flatMap((part) => fractionIndices(part.map((i) => chars[i]), up)));
     const sz = median([...num, ...den].map((i) => size(chars[i])));
     const span = (part) => Math.max(...part.map((i) => chars[i].x1)) - Math.min(...part.map((i) => chars[i].x0));
     const width = Math.max(...[num, den].filter((p) => p.length).map(span));
@@ -306,7 +325,8 @@ function typesetMath(chars, g) {
         const wrap = mathGroup(group);
         if (part === den) parts.push([FRACTION_SLASH, chars[first]]);
         if (wrap) parts.push(["(", group[0]]);
-        for (const c of group) parts.push([up.has(c) ? (mapChars(c.c, SUP_FROM, SUP_TO) ?? c.c) : c.c, c]);
+        for (const c of group)
+          parts.push([up.has(c) ? (mapChars(c.c, SUP_FROM, SUP_TO) ?? c.c) : down.has(c) ? (mapChars(c.c, SUB_FROM, SUB_TO) ?? c.c) : c.c, c]);
         if (wrap) parts.push([")", group[0]]);
       }
       parts.push([FRACTION_END, chars[first]]);
@@ -390,10 +410,12 @@ export function segmentsText(segs) {
     })
     .join("")));
 }
+const INDEX_RUN = new RegExp("[" + SUB_TO + "]+", "gu");
 function segmentsLatex(segs) {
   return tidyLatex(segs
     .map(([kind, text]) => {
-      const body = mathLatex(latexEscape(kind === "n" ? text : text.trim()));
+      let body = mathLatex(latexEscape(kind === "n" ? text : text.trim()));
+      if (kind === "n") body = body.replace(INDEX_RUN, (run) => "_{" + mapChars(run, SUB_TO, SUB_FROM) + "}");
       return kind === "n" ? body : (kind === "sup" ? "^{" : "_{") + body + "}" + (/\s$/.test(text) ? " " : "");
     })
     .join("")
@@ -1322,6 +1344,80 @@ function labelOf(s, box, body) {
   if (beside) return t.length <= 12 || s.height > s.width;
   return t.length <= 60 && t.split(/\s+/).length <= 8 && s.width <= (box[2] - box[0]) * 1.1;
 }
+function optionDrawings(g, spans) {
+  const letters = spans.filter((s) => s.text.trim().length === 1 && "ABCDE".includes(s.text.trim()));
+  const out = [];
+  for (const first of letters.filter((s) => s.text.trim() === "A")) {
+    const run = [first];
+    for (const letter of "BCDE") {
+      const last = run[run.length - 1];
+      const nxt = letters.filter((s) => s.text.trim() === letter && Math.abs(s.x0 - first.x0) <= 3 && s.y0 > last.y1 && s.y0 - last.y1 < 120);
+      if (!nxt.length) break;
+      run.push(nxt.reduce((a, b) => (b.y0 < a.y0 ? b : a)));
+    }
+    if (run.length < 3) continue;
+    let gap = 0;
+    for (let k = 1; k < run.length; k++) gap = Math.max(gap, run[k].y0 - run[k - 1].y0);
+    const boxes = [...g.hrules.map(([y, x0, x1]) => [x0, y, x1, y]), ...g.vrules.map(([x, y0, y1]) => [x, y0, x, y1]),
+      ...g.ink, ...g.fills, ...g.images];
+    const found = [];
+    run.forEach((s, k) => {
+      const top = k ? (run[k - 1].y1 + s.y0) / 2 : s.y0 - gap / 2;
+      const bottom = k + 1 < run.length ? (s.y1 + run[k + 1].y0) / 2 : s.y1 + gap / 2;
+      const near = boxes.filter((b) => b[0] > s.x1 + 1 && top <= (b[1] + b[3]) / 2 && (b[1] + b[3]) / 2 <= bottom && b[0] < s.x1 + 80);
+      if (!near.length) return;
+      const box = [Math.min(...near.map((b) => b[0])), Math.min(...near.map((b) => b[1])),
+        Math.max(...near.map((b) => b[2])), Math.max(...near.map((b) => b[3]))];
+      const words = spans.filter((t) => t !== s && t.x0 < box[2] && t.x1 > box[0] && t.y0 < box[3] && t.y1 > box[1]);
+      if (!words.length && box[2] - box[0] >= 8 && box[3] - box[1] >= 3) {
+        for (const [lo, hi] of [[0, 2], [1, 3]]) {
+          const short = 12 - (box[hi] - box[lo]);
+          if (short > 0) { box[lo] -= short / 2; box[hi] += short / 2; }
+        }
+        found.push(box);
+      }
+    });
+    if (found.length >= 3) out.push(...found);
+  }
+  return out;
+}
+
+function sideLetters(box, spans) {
+  const letters = spans.filter((s) => s.text.trim().length === 1 && "ABCDE".includes(s.text.trim()) &&
+    s.x1 <= box[0] + 3 && box[0] - s.x1 < 20 && box[1] <= (s.y0 + s.y1) / 2 && (s.y0 + s.y1) / 2 <= box[3])
+    .sort((a, b) => a.y0 - b.y0);
+  if (letters.length < 2 || !"ABCDE".includes(letters.map((s) => s.text.trim()).join(""))) return [];
+  return letters;
+}
+
+function splitAtLetters(box, ins, letters, g) {
+  if (!letters.length) return [[box, ins]];
+  let marks = [...g.hrules.map(([y, x0, x1]) => [x0, y, x1, y]), ...g.vrules.map(([x, y0, y1]) => [x, y0, x, y1]),
+    ...g.ink, ...g.fills, ...g.images, ...ins.map((s) => [s.x0, s.y0, s.x1, s.y1])];
+  marks = marks.filter((m) => inside(m, box, 2) && m[3] - m[1] < (box[3] - box[1]) * 0.6);
+  const cuts = [];
+  for (let k = 0; k + 1 < letters.length; k++) {
+    const a = letters[k], b = letters[k + 1];
+    const lo = (a.y0 + a.y1) / 2, hi = (b.y0 + b.y1) / 2;
+    const ys = marks.filter((m) => m[3] > lo && m[1] < hi).map((m) => [Math.max(m[1], lo), Math.min(m[3], hi)])
+      .sort((p, q) => p[0] - q[0] || p[1] - q[1]);
+    let best = [0, (lo + hi) / 2], edge = lo;
+    for (const [y0, y1] of ys) {
+      if (y0 - edge > best[0]) best = [y0 - edge, (edge + y0) / 2];
+      edge = Math.max(edge, y1);
+    }
+    if (hi - edge > best[0]) best = [hi - edge, (edge + hi) / 2];
+    cuts.push(best[1]);
+  }
+  const edges = [box[1], ...cuts, box[3]];
+  const parts = [];
+  for (let k = 0; k + 1 < edges.length; k++) {
+    const top = edges[k], bottom = edges[k + 1];
+    parts.push([[box[0], top, box[2], bottom], ins.filter((s) => top <= (s.y0 + s.y1) / 2 && (s.y0 + s.y1) / 2 < bottom)]);
+  }
+  return parts;
+}
+
 function detectFigures(g, spans, tables, width, height, charts, body = 10) {
   const raster = g.images.map((b) => [...b]);
   charts = charts || chartRegions(g, width, height);
@@ -1339,20 +1435,28 @@ function detectFigures(g, spans, tables, width, height, charts, body = 10) {
     const running = sum(ins.filter((s) => s.width >= (box[2] - box[0]) * 0.6).map((s) => (s.text.match(/[^\P{L}]{3,}/gu) || []).length));
     const prose = (words > 40 && running > 25) || textArea > area(box) * 0.35;
     const fullPage = area(box) > width * height * 0.85;
+    const letters = sideLetters(box, remaining);
     if (prose && !fullPage) {
-      if (!isRaster) continue;
+      if (!isRaster) {
+        for (const r of raster)
+          if (!remaining.some((s) => r[0] <= (s.x0 + s.x1) / 2 && (s.x0 + s.x1) / 2 <= r[2] && r[1] <= (s.y0 + s.y1) / 2 && (s.y0 + s.y1) / 2 <= r[3]) &&
+              inside(r, box, 2) && area(r) < area(box) * 0.8 && !boxes.some((b) => b.every((v, k) => v === r[k]))) boxes.push([...r]);
+        continue;
+      }
       ins = [];
     } else if (!isRaster) {
+      const left = letters.length ? box[0] - 3 : -Infinity;
       for (let pass = 0; pass < 3; pass++)
         for (const s of remaining) {
-          if (ins.includes(s) || !labelOf(s, box, body) || runsOn(s, remaining, ins) || sourceLine(s, remaining) || promptLine(s, remaining)) continue;
+          if (ins.includes(s) || s.x0 < left || !labelOf(s, box, body) || runsOn(s, remaining, ins) || sourceLine(s, remaining) || promptLine(s, remaining)) continue;
           {
             ins.push(s);
             box = [Math.min(box[0], s.x0), Math.min(box[1], s.y0), Math.max(box[2], s.x1), Math.max(box[3], s.y1)];
           }
         }
     }
-    figures.push(newBlock("figure", box, { text: charsText(ins.flatMap((s) => s.chars)) }));
+    for (const [part, partIns] of splitAtLetters(box, ins, letters, g))
+      figures.push(newBlock("figure", part, { text: charsText(partIns.flatMap((s) => s.chars)) }));
     const ids = new Set(ins);
     remaining = remaining.filter((s) => !ids.has(s));
   }
@@ -2099,6 +2203,7 @@ async function analyzePage(pdf, number, opts) {
 
   const charts = chartRegions(g, width, height, spans);
   charts.push(...schematicBars(g, spans, width * height));
+  charts.push(...optionDrawings(g, spans));
   let tables = [];
   if (opts.tables) [tables, spans] = detectRuledTables(spans, withoutRulesIn(g, charts));
   let figures;
@@ -2150,7 +2255,9 @@ async function analyzePage(pdf, number, opts) {
 function lettersBeforeFigures(blocks) {
   for (let i = 0; i + 1 < blocks.length; i++) {
     const f = blocks[i], b = blocks[i + 1];
-    if (f.type === "figure" && f.bbox && b.bbox && /^[A-E]$/.test((b.text || "").trim()) &&
+    const letter = /^[A-E]$/.test((b.text || "").trim()) ||
+      (b.type === "list_item" && !(b.text || "").trim() && /^\(?[A-Ea-e][).]?$/.test((b.marker || "").trim()));
+    if (f.type === "figure" && f.bbox && b.bbox && letter &&
         b.bbox[2] <= f.bbox[0] + 2 && f.bbox[1] <= (b.bbox[1] + b.bbox[3]) / 2 && (b.bbox[1] + b.bbox[3]) / 2 <= f.bbox[3]) {
       blocks[i] = b; blocks[i + 1] = f;
     }
@@ -2211,6 +2318,13 @@ function runningNumbers(byPage) {
   }
   return offsets.size <= 1;
 }
+function continuesList(b, blocks) {
+  if (!b.bbox || !PAGE_NUMBER.test((b.text || "").trim())) return false;
+  return blocks.some((a) => a.type === "list_item" && a.bbox && Math.abs(a.bbox[0] - b.bbox[0]) <= 2 &&
+    b.bbox[1] - a.bbox[3] >= 0 && b.bbox[1] - a.bbox[3] <= 2.5 * (a.bbox[3] - a.bbox[1]) &&
+    PAGE_NUMBER.test((a.text || "").trim()));
+}
+
 function markFurniture(pages) {
   const key = (b) => b.type === "figure"
     ? `fig:${b.bbox.map((v, i) => Math.round((i < 2 ? v : v - b.bbox[i - 2]) / 6)).join(",")}`
@@ -2254,11 +2368,21 @@ function markFurniture(pages) {
   const contentNumbers = new Set([...bare].filter(([, byPage]) => byPage.size >= 3 && (
     [...byPage.values()].filter((v) => v.length > 1).length >= 2 ||
     new Set([...byPage].flatMap(([page, v]) => v.map((n) => n - page))).size > Math.floor(byPage.size / 2))).map(([z]) => z));
-  for (const p of pages)
+  for (const p of pages) {
+    const listed = new Map();
+    for (const b of p.blocks) {
+      if (b.type === "figure" || !PAGE_NUMBER.test((b.text || "").trim())) continue;
+      const z = zone(b, p);
+      listed.set(z, (listed.get(z) || 0) + 1);
+    }
+    const letters = p.blocks.filter((b) => b.type !== "figure" && /^[A-E]$/.test((b.text || "").trim())).length;
     for (const b of p.blocks) {
       const z = zone(b, p);
       if (!z) continue;
       const k = key(b);
+      if ((listed.get(z) || 0) >= 3 && PAGE_NUMBER.test((b.text || "").trim())) continue;
+      if (letters >= 3 && ["C", "D"].includes((b.text || "").trim())) continue;
+      if (continuesList(b, p.blocks)) continue;
       if (z === "margin") b.type = "header";
       else if (z === "margin-figure") { if (pages.length >= 2 && (counts.get(z + "|" + k) || 0) >= 2) b.type = "header"; }
       else if (contentNumbers.has(z) && BARE_NUMBER.test(b.text || "")) continue;
@@ -2271,6 +2395,7 @@ function markFurniture(pages) {
         }
       }
     }
+  }
 }
 
 function normalizeSizes(pages, body) {
@@ -2455,6 +2580,38 @@ function splitRuns(runs, text, end, start) {
   right[0].text = right[0].text.trimStart();
   return [left.filter((r) => r.text), right.filter((r) => r.text)];
 }
+function letterFigures(p) {
+  const figs = p.blocks.filter((b) => b.type === "figure" && b.bbox);
+  if (figs.length < 3) return;
+  const pairs = new Map();
+  const used = [];
+  for (const b of p.blocks) {
+    const tokens = (b.text || "").split(/\s+/).filter(Boolean);
+    if (!["paragraph", "list_item"].includes(b.type) || !b.bbox || b.marker || !tokens.length) continue;
+    if (!tokens.every((t) => /^[A-E]$/.test(t))) continue;
+    const yc = (b.bbox[1] + b.bbox[3]) / 2;
+    const near = figs.filter((f) => b.bbox[0] < f.bbox[0] && f.bbox[0] <= b.bbox[2] + 30 && f.bbox[1] <= yc && yc <= f.bbox[3])
+      .sort((x, y) => x.bbox[0] - y.bbox[0]);
+    if (near.length !== tokens.length || tokens.some((t) => pairs.has(t))) continue;
+    tokens.forEach((t, k) => pairs.set(t, near[k]));
+    used.push(b);
+  }
+  const figures = [...pairs.values()];
+  const letters = [...pairs.keys()].sort();
+  if (pairs.size < 3 || new Set(figures).size < figures.length || letters.join("") !== "ABCDE".slice(0, pairs.size)) return;
+  if (used.every((b) => (b.text || "").split(/\s+/).filter(Boolean).length === 1)) return;
+  const gone = new Set([...used, ...figures]);
+  const at = p.blocks.findIndex((b) => gone.has(b));
+  const seq = [];
+  for (const letter of letters) {
+    const f = pairs.get(letter);
+    const yc = (f.bbox[1] + f.bbox[3]) / 2;
+    seq.push(newBlock("paragraph", [f.bbox[0] - 12, yc - 5, f.bbox[0] - 2, yc + 5], { text: letter }), f);
+  }
+  const rest = p.blocks.filter((b) => !gone.has(b));
+  p.blocks = [...rest.slice(0, at), ...seq, ...rest.slice(at)];
+}
+
 function splitOptionPairs(p) {
   const out = [];
   let k = 0;
@@ -2831,6 +2988,7 @@ export async function extractDocument(data, opts = {}) {
   for (const p of pages) {
     isolateQuestionLabels(p);
     splitOptionPairs(p);
+    letterFigures(p);
     absorbFormulaBits(p);
     composeFigures(p, body);
     linkCaptions(p);

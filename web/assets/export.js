@@ -167,7 +167,7 @@ export function toMarkdown(doc, { images = "ref", pageBreaks = false, math = "un
       const md = blockMarkdown(b, images, math, figureText);
       if (!md.trim()) continue;
       if (prev && prev.type === "list_item" && b.type === "list_item" && out.length) out[out.length - 1] += (/^\s*(-|[0-9]+[.)]) /.test(md) ? "\n" : "  \n") + md;
-      else if (prev && b.type === "figure" && OPTION_LETTER.test(prev.text || "") && out.length) out[out.length - 1] += " " + md;
+      else if (prev && b.type === "figure" && (OPTION_LETTER.test(prev.text || "") || (prev.type === "list_item" && !(prev.text || "").trim() && OPTION_LETTER.test(prev.marker || ""))) && out.length) out[out.length - 1] += " " + md;
       else out.push(md);
       prev = b;
     }

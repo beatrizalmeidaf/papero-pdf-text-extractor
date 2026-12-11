@@ -209,9 +209,17 @@ docker compose up        # API + Apache Tika + Tesseract + browser app on :8000
 curl -F "file=@paper.pdf" "localhost:8000/v1/extract?format=markdown"
 curl -F "file=@paper.pdf" "localhost:8000/v1/extract?format=zip&images=true" -o paper.zip
 curl -F "file=@paper.pdf" "localhost:8000/v1/extract?per_page=true"     # blocks + positions
+curl -F "file=@paper.pdf" "localhost:8000/v1/text-layer"                # digital or scanned?
 ```
 
-One endpoint, `POST /v1/extract`; interactive docs at `/docs`.
+Two endpoints; interactive docs at `/docs`. Every response carries the
+`X-Papero-Version` header.
+
+- `POST /v1/extract` extracts the document (parameters below).
+- `POST /v1/text-layer` only checks the text layer, without extracting: `kind`
+  is `native`, `scanned`, `ocr_layer`, `unmapped` (glyphs without Unicode) or
+  `mixed`, with the kind of each page. Use it to decide between papero and an
+  OCR engine before sending the whole file.
 
 | Parameter | Default | |
 |---|---|---|
@@ -221,6 +229,8 @@ One endpoint, `POST /v1/extract`; interactive docs at `/docs`.
 | `per_page` | `false` | include pages, blocks and positions in the JSON |
 | `images` | `false` | crop figures, tables and formulas |
 | `ocr` | `auto` | `auto`, `force`, `off` |
+| `math` | `unicode` | `latex` writes the math in the text as `$…$`; `latex-inline` also the display formulas |
+| `figure_text` | `true` | markdown/zip: keep the words printed inside figures |
 
 Configuration through environment variables — see [`.env.example`](.env.example).
 

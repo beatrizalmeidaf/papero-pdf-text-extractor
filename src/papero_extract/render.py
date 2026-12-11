@@ -260,7 +260,14 @@ def to_markdown(
             elif (
                 prev is not None
                 and b.type == "figure"
-                and _OPTION_LETTER.fullmatch(prev.text or "")
+                and (
+                    _OPTION_LETTER.fullmatch(prev.text or "")
+                    or (
+                        prev.type == "list_item"
+                        and not (prev.text or "").strip()
+                        and _OPTION_LETTER.fullmatch(prev.marker or "")
+                    )
+                )
                 and out
             ):
                 out[-1] += " " + md

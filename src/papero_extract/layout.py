@@ -248,7 +248,7 @@ def _segments(chars: list[Char], main: float) -> list[tuple[str, str]]:
         tally = Counter(sizes)
         shared = [s for s, n in tally.items() if n >= max(2, len(chars) * 0.2)]
     main = max([main, *shared])
-    gaps = [b.x0 - a.x1 for a, b in zip(chars, chars[1:], strict=False) if b.space < 2]
+    gaps = [b.x0 - a.x1 for a, b in zip(chars, chars[1:], strict=False) if not b.space]
     tracking = max(0.0, _median(gaps)) if len(gaps) >= 3 else 0.0
     word_gap = tracking + max(main, 1) * WORD_GAP_EM
     kinds = []
@@ -419,6 +419,22 @@ def _root_index(inside: list[Char]) -> list[Char]:
     return []
 
 
+def _indices(group: list[Char], up: set[int]) -> list[Char]:
+    """The indices in one side of a drawn fraction: digits and letters set smaller than the
+    rest and below its baseline (the 2 of "E₂" over "E₁")."""
+    group = [c for c in group if c.c.isalnum()]
+    if len(group) < 2:
+        return []
+    big = max(c.size for c in group)
+    normal = [c for c in group if c.size >= big * 0.9]
+    if len(normal) == len(group):
+        return []
+    middle = _median(c.cy for c in normal)
+    return [
+        c for c in group if id(c) not in up and c.size < big * 0.9 and c.cy > middle + big * 0.12
+    ]
+
+
 def _typeset_math(chars: list[Char], g: Graphics) -> list[Char]:
     """Fractions and radicals are drawn, not typed: a numerator, a rule, a denominator; a
     root sign made of strokes over its radicand. Read as plain glyphs they come out as
@@ -502,6 +518,20 @@ def _typeset_math(chars: list[Char], g: Graphics) -> list[Char]:
         den = [i for i in den if not (chars[i].c in ".," and chars[i].cx > x1 - 1)]
         if not den:
             continue
+        dsize = _median(chars[i].size for i in den)
+        low = max(chars[i].y1 for i in den)
+        den += [
+            i
+            for i in sorted(under)
+            if i not in gone
+            and i not in put
+            and i not in num
+            and i not in den
+            and chars[i].y0 >= y - 0.5
+            and chars[i].cy > y + dsize * 0.3
+            and chars[i].y1 <= low + dsize * 0.6
+            and chars[i].size < dsize * 0.9
+        ]
         size = _median(chars[i].size for i in num + den)
         width = max(
             max(chars[i].x1 for i in part) - min(chars[i].x0 for i in part)
@@ -515,6 +545,7 @@ def _typeset_math(chars: list[Char], g: Graphics) -> list[Char]:
                 continue
             first = min(num + den)
             up = {id(chars[i]) for i in raised}
+            down = {id(c) for part in (num, den) for c in _indices([chars[i] for i in part], up)}
             parts: list[tuple[str, int]] = [(FRACTION_START, chars[first].font)]
             for part in (num, den):
                 group = sorted((chars[i] for i in part), key=lambda c: c.x0)
@@ -524,7 +555,15 @@ def _typeset_math(chars: list[Char], g: Graphics) -> list[Char]:
                 if wrap:
                     parts.append(("(", group[0].font))
                 parts += [
-                    ((to_superscript(c.c) or c.c) if id(c) in up else c.c, c.font) for c in group
+                    (
+                        (to_superscript(c.c) or c.c)
+                        if id(c) in up
+                        else (to_subscript(c.c) or c.c)
+                        if id(c) in down
+                        else c.c,
+                        c.font,
+                    )
+                    for c in group
                 ]
                 if wrap:
                     parts.append((")", group[0].font))
@@ -656,10 +695,18 @@ def segments_text(segments: list[tuple[str, str]]) -> str:
     return _OPERATOR_GAP.sub(lambda m: f" {m.group(1) or m.group(2)} ", text)
 
 
+_INDEX = {chr(v): chr(k) for k, v in SUBSCRIPT.items()}
+_INDEX_RUN = re.compile("[" + "".join(_INDEX) + "]+")
+
+
 def segments_latex(segments: list[tuple[str, str]]) -> str:
     parts = []
     for kind, text in segments:
         body = math_latex(latex_escape(text.strip() if kind != "n" else text))
+        if kind == "n":
+            body = _INDEX_RUN.sub(
+                lambda m: "_{" + "".join(_INDEX[c] for c in m.group()) + "}", body
+            )
         tail = " " if text[-1:].isspace() else ""
         parts.append(body if kind == "n" else ("^{" if kind == "sup" else "_{") + body + "}" + tail)
     return tidy_latex(re.sub(r"\s+", " ", "".join(parts)).strip())
@@ -2333,6 +2380,66 @@ def _arrow_diagrams(g: Graphics, page_area: float) -> list[list[float]]:
     return out
 
 
+def _option_drawings(g: Graphics, spans) -> list[list[float]]:
+    """Options that are drawings (arrows, small graphs): a column of bare letters A, B, C…
+    with nothing written after them, only lines and shapes to their right. Each letter's
+    drawing is one figure."""
+    letters = [s for s in spans if len(s.text.strip()) == 1 and s.text.strip() in "ABCDE"]
+    out: list[list[float]] = []
+    for first in (s for s in letters if s.text.strip() == "A"):
+        run = [first]
+        for letter in "BCDE":
+            nxt = [
+                s
+                for s in letters
+                if s.text.strip() == letter
+                and abs(s.x0 - first.x0) <= 3
+                and s.y0 > run[-1].y1
+                and s.y0 - run[-1].y1 < 120
+            ]
+            if not nxt:
+                break
+            run.append(min(nxt, key=lambda s: s.y0))
+        if len(run) < 3:
+            continue
+        gap = max(b.y0 - a.y0 for a, b in zip(run, run[1:], strict=False))
+        boxes = [(x0, y, x1, y) for y, x0, x1 in g.hrules]
+        boxes += [(x, y0, x, y1) for x, y0, y1 in g.vrules]
+        boxes += list(g.ink) + list(g.fills) + list(g.images)
+        found = []
+        for k, s in enumerate(run):
+            top = (run[k - 1].y1 + s.y0) / 2 if k else s.y0 - gap / 2
+            bottom = (s.y1 + run[k + 1].y0) / 2 if k + 1 < len(run) else s.y1 + gap / 2
+            near = [
+                b
+                for b in boxes
+                if b[0] > s.x1 + 1 and top <= (b[1] + b[3]) / 2 <= bottom and b[0] < s.x1 + 80
+            ]
+            if not near:
+                continue
+            box = [min(b[0] for b in near), min(b[1] for b in near)]
+            box += [max(b[2] for b in near), max(b[3] for b in near)]
+            words = [
+                t
+                for t in spans
+                if t is not s
+                and t.x0 < box[2]
+                and t.x1 > box[0]
+                and t.y0 < box[3]
+                and t.y1 > box[1]
+            ]
+            if not words and box[2] - box[0] >= 8 and box[3] - box[1] >= 3:
+                for lo, hi in ((0, 2), (1, 3)):
+                    short = 12 - (box[hi] - box[lo])
+                    if short > 0:
+                        box[lo] -= short / 2
+                        box[hi] += short / 2
+                found.append(box)
+        if len(found) >= 3:
+            out += found
+    return out
+
+
 def _schematic_bars(g: Graphics, spans, page_area: float) -> list[list[float]]:
     """Filled shapes with no text on them, of one size and set side by side: the bars of a
     schematic (hours of light and dark, chromosomes with their bands). A shaded table cell
@@ -2564,15 +2671,30 @@ def detect_figures(
         text_area = sum(s.width * s.height for s in inside)
         prose = (words > 40 and running > 25) or text_area > _area(box) * 0.35
         full_page = _area(box) > width * height * 0.85
+        letters = _side_letters(box, remaining)
         if prose and not full_page:
             if not is_raster:
+                for r in raster:
+                    bare = not any(
+                        r[0] <= (s.x0 + s.x1) / 2 <= r[2] and r[1] <= (s.y0 + s.y1) / 2 <= r[3]
+                        for s in remaining
+                    )
+                    if (
+                        bare
+                        and _inside(r, box, 2)
+                        and _area(r) < _area(box) * 0.8
+                        and list(r) not in boxes
+                    ):
+                        boxes.append(list(r))
                 continue
             inside = []
         elif not is_raster:
+            left = box[0] - 3 if letters else -math.inf
             for _ in range(3):
                 for s in remaining:
                     if (
                         s not in inside
+                        and s.x0 >= left
                         and _label_of(s, box, body)
                         and not _runs_on(s, remaining, inside)
                         and not _source_line(s, remaining)
@@ -2585,11 +2707,62 @@ def detect_figures(
                             max(box[2], s.x1),
                             max(box[3], s.y1),
                         ]
-        chars = [c for s in inside for c in s.chars]
-        figures.append(Block("figure", tuple(box), text=_chars_text(chars)))
+        for part, part_inside in _split_at_letters(box, inside, letters, g):
+            chars = [c for s in part_inside for c in s.chars]
+            figures.append(Block("figure", tuple(part), text=_chars_text(chars)))
         ids = {id(s) for s in inside}
         remaining = [s for s in remaining if id(s) not in ids]
     return figures, remaining
+
+
+def _side_letters(box, spans) -> list[Span]:
+    """Option letters in a column at the left of a drawing ("A" by one graph, "B" by the
+    next), top to bottom."""
+    letters = sorted(
+        (
+            s
+            for s in spans
+            if len(s.text.strip()) == 1
+            and s.text.strip() in "ABCDE"
+            and s.x1 <= box[0] + 3
+            and box[0] - s.x1 < 20
+            and box[1] <= (s.y0 + s.y1) / 2 <= box[3]
+        ),
+        key=lambda s: s.y0,
+    )
+    if len(letters) < 2 or "".join(s.text.strip() for s in letters) not in "ABCDE":
+        return []
+    return letters
+
+
+def _split_at_letters(box, inside, letters: list[Span], g: Graphics):
+    """Drawings set one under the other, each with its option letter at its left, that came
+    out as one figure: one figure per letter, cut where the drawings leave the widest empty
+    band between two letters."""
+    if not letters:
+        return [(box, inside)]
+    marks = [(x0, y, x1, y) for y, x0, x1 in g.hrules] + [(x, y0, x, y1) for x, y0, y1 in g.vrules]
+    marks += list(g.ink) + list(g.fills) + list(g.images)
+    marks += [(s.x0, s.y0, s.x1, s.y1) for s in inside]
+    marks = [m for m in marks if _inside(m, box, 2) and m[3] - m[1] < (box[3] - box[1]) * 0.6]
+    cuts = []
+    for a, b in zip(letters, letters[1:], strict=False):
+        lo, hi = (a.y0 + a.y1) / 2, (b.y0 + b.y1) / 2
+        spans_y = sorted((max(m[1], lo), min(m[3], hi)) for m in marks if m[3] > lo and m[1] < hi)
+        best, edge = (0.0, (lo + hi) / 2), lo
+        for y0, y1 in spans_y:
+            if y0 - edge > best[0]:
+                best = (y0 - edge, (edge + y0) / 2)
+            edge = max(edge, y1)
+        if hi - edge > best[0]:
+            best = (hi - edge, (edge + hi) / 2)
+        cuts.append(best[1])
+    edges = [box[1], *cuts, box[3]]
+    parts = []
+    for top, bottom in zip(edges, edges[1:], strict=False):
+        part_inside = [s for s in inside if top <= (s.y0 + s.y1) / 2 < bottom]
+        parts.append(([box[0], top, box[2], bottom], part_inside))
+    return parts
 
 
 def _area(b) -> float:
@@ -3251,6 +3424,7 @@ def analyze_page(pdf: pdfium.PdfDocument, index: int, opts: LayoutOptions) -> Pa
 
         charts = chart_regions(g, width, height)
         charts += _schematic_bars(g, spans, width * height)
+        charts += _option_drawings(g, spans)
         tables: list[Block] = []
         if opts.detect_tables:
             tables, spans = detect_ruled_tables(spans, without_rules_in(g, charts))
@@ -3335,7 +3509,14 @@ def _letters_before_figures(blocks: list[Block]) -> None:
             f.type == "figure"
             and f.bbox
             and b.bbox
-            and re.fullmatch(r"[A-E]", (b.text or "").strip())
+            and (
+                re.fullmatch(r"[A-E]", (b.text or "").strip())
+                or (
+                    b.type == "list_item"
+                    and not (b.text or "").strip()
+                    and re.fullmatch(r"\(?[A-Ea-e][).]?", (b.marker or "").strip())
+                )
+            )
             and b.bbox[2] <= f.bbox[0] + 2
             and f.bbox[1] <= (b.bbox[1] + b.bbox[3]) / 2 <= f.bbox[3]
         ):
@@ -3456,6 +3637,7 @@ def finalize(results: list[PageResult], heading_hints: dict[str, int] | None = N
     for p in pages:
         _isolate_question_labels(p)
         _split_option_pairs(p)
+        _letter_figures(p)
         _absorb_formula_bits(p)
         _compose_figures(p, body)
         _link_captions(p)
@@ -3591,6 +3773,54 @@ def _split_option_pairs(p: Page) -> None:
     p.blocks = out
 
 
+def _letter_figures(p: Page) -> None:
+    """Options drawn in a grid, the letters at the left of each picture and set as one line
+    across the grid ("A D" over "B E"): each letter goes right before its picture, in letter
+    order."""
+    figs = [b for b in p.blocks if b.type == "figure" and b.bbox]
+    if len(figs) < 3:
+        return
+    pairs: dict[str, Block] = {}
+    used: list[Block] = []
+    for b in p.blocks:
+        tokens = (b.text or "").split()
+        if b.type not in ("paragraph", "list_item") or not b.bbox or b.marker or not tokens:
+            continue
+        if not all(re.fullmatch(r"[A-E]", t) for t in tokens):
+            continue
+        yc = (b.bbox[1] + b.bbox[3]) / 2
+        near = sorted(
+            (
+                f
+                for f in figs
+                if b.bbox[0] < f.bbox[0] <= b.bbox[2] + 30 and f.bbox[1] <= yc <= f.bbox[3]
+            ),
+            key=lambda f: f.bbox[0],
+        )
+        if len(near) != len(tokens) or any(t in pairs for t in tokens):
+            continue
+        pairs.update(zip(tokens, near, strict=True))
+        used.append(b)
+    figures = list(pairs.values())
+    if (
+        len(pairs) < 3
+        or len(set(map(id, figures))) < len(figures)
+        or "".join(sorted(pairs)) != "ABCDE"[: len(pairs)]
+    ):
+        return
+    if all(len((b.text or "").split()) == 1 for b in used):
+        return
+    gone = {id(b) for b in used + figures}
+    at = min(n for n, b in enumerate(p.blocks) if id(b) in gone)
+    seq: list[Block] = []
+    for letter in sorted(pairs):
+        f = pairs[letter]
+        yc = (f.bbox[1] + f.bbox[3]) / 2
+        seq += [Block("paragraph", (f.bbox[0] - 12, yc - 5, f.bbox[0] - 2, yc + 5), text=letter), f]
+    rest = [b for b in p.blocks if id(b) not in gone]
+    p.blocks = rest[:at] + seq + rest[at:]
+
+
 def _split_runs(runs: list[dict], text: str, end: int, start: int):
     """The runs of `text` cut in two: [0, end) and [start, …). None when they do not spell
     the text, or a cut falls inside a run that is one piece of math."""
@@ -3719,11 +3949,26 @@ def _mark_furniture(pages: list[Page]) -> None:
         )
     }
     for p in pages:
+        listed = Counter(
+            zone(b, p)
+            for b in p.blocks
+            if b.type != "figure" and _PAGE_NUMBER.fullmatch((b.text or "").strip())
+        )
+        letters = sum(
+            b.type != "figure" and re.fullmatch(r"[A-E]", (b.text or "").strip()) is not None
+            for b in p.blocks
+        )
         for b in p.blocks:
             z = zone(b, p)
             if not z:
                 continue
             key = _furniture_key(b)
+            if listed[z] >= 3 and _PAGE_NUMBER.fullmatch((b.text or "").strip()):
+                continue
+            if letters >= 3 and (b.text or "").strip() in ("C", "D"):
+                continue
+            if _continues_list(b, p.blocks):
+                continue
             if z == "margin":
                 b.type = "header"
             elif z == "margin-figure":
@@ -3750,6 +3995,21 @@ def _mark_furniture(pages: list[Page]) -> None:
                     ):
                         b.type = z
                         break
+
+
+def _continues_list(b: Block, blocks: list[Block]) -> bool:
+    """The last option of a list of numbers ("40/90" under "30/90"), not a page number."""
+    t = (b.text or "").strip()
+    if not b.bbox or not _PAGE_NUMBER.fullmatch(t):
+        return False
+    return any(
+        a.type == "list_item"
+        and a.bbox
+        and abs(a.bbox[0] - b.bbox[0]) <= 2
+        and 0 <= b.bbox[1] - a.bbox[3] <= 2.5 * (a.bbox[3] - a.bbox[1])
+        and _PAGE_NUMBER.fullmatch((a.text or "").strip())
+        for a in blocks
+    )
 
 
 def _mark_back_cover(pages: list[Page]) -> None:
