@@ -306,7 +306,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_origins=list(settings.cors_origins),
         allow_methods=["GET", "POST"],
         allow_headers=["*"],
-        expose_headers=["Server-Timing", "X-Page-Count", "X-Cache", "Content-Disposition"],
+        expose_headers=[
+            "Server-Timing",
+            "X-Page-Count",
+            "X-Cache",
+            "X-Papero-Warning",
+            "Content-Disposition",
+        ],
     )
 
     @app.middleware("http")
@@ -521,6 +527,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         page_dpi = p["page_images"] if p["format"] == "zip" else 0
         doc, pages = await _structured(path, data, password, p, page_dpi)
         headers = _timing_headers(doc.elapsed_ms, doc.page_count, doc.timings)
+        if doc.warnings:
+            headers["X-Papero-Warning"] = ", ".join(w.split(":", 1)[0] for w in doc.warnings)
         fmt = p["format"]
         if fmt == "json":
             out = doc.to_dict(embed_images=p["images"])

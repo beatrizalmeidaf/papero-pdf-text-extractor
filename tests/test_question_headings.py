@@ -204,3 +204,18 @@ def test_a_bold_label_alone_on_its_line_is_a_heading_spanning_the_line_below():
     labels, rest = _lone_question_labels([left, label, first, beside, prose], 13.5)
     assert [a.block.text for a in labels] == ["Questão 07"]
     assert labels[0].x1 == first.x1 and label not in rest and beside in rest
+
+
+def test_unreadable_pages_are_announced_at_the_top_of_the_markdown():
+    from papero_extract.extractor import _page_spec
+    from papero_extract.model import Block, Document, Page
+
+    assert _page_spec([2, 3, 4, 7, 9, 10]) == "2-4, 7, 9-10"
+    doc = Document(
+        pages=[Page(1, 600, 800, [Block("paragraph", (0, 0, 10, 10), text="- 8(- -/w")])],
+        page_count=1,
+        warnings=["unmapped_pages: 1 de 1 páginas com fontes sem mapa Unicode (1); use OCR"],
+    )
+    md = doc.to_markdown()
+    assert md.startswith("<!-- papero: aviso: 1 de 1 páginas")
+    assert "aviso" not in Document(pages=doc.pages, page_count=1).to_markdown()

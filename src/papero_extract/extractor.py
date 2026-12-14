@@ -347,6 +347,14 @@ def assemble(
             "unmapped_glyphs: fontes sem mapa Unicode; parte do texto pode estar ilegível"
         )
 
+    if data is not None:
+        unreadable = _unmapped_pages(data, password, [p.number for p in doc_pages])
+        if unreadable:
+            warnings.append(
+                f"unmapped_pages: {len(unreadable)} de {len(doc_pages)} páginas com fontes sem "
+                f"mapa Unicode ({_page_spec(unreadable)}); o texto delas sai ilegível: use OCR"
+            )
+
     scanned = [p for p in doc_pages if p.scanned]
     low_text = sum(1 for r in results if r.chars < SCANNED_CHARS_PER_PAGE)
     likely_scanned = bool(results) and low_text >= max(1, math.ceil(len(results) * 0.5))
@@ -373,6 +381,32 @@ def assemble(
         source_type="application/pdf",
         warnings=warnings,
     )
+
+
+def _unmapped_pages(data: bytes, password: str | None, numbers: list[int]) -> list[int]:
+    """Pages whose text layer is codes of fonts without a Unicode map (ENEM 2021): what
+    PDFium reads there is not the text on the page, only OCR of the image recovers it."""
+    from .textlayer import page_kind
+
+    try:
+        pdf = pdfium.PdfDocument(data, password=password)
+    except pdfium.PdfiumError:
+        return []
+    try:
+        return [n for n in numbers if page_kind(pdf[n - 1]) == "unmapped"]
+    finally:
+        pdf.close()
+
+
+def _page_spec(numbers: list[int]) -> str:
+    """[2, 3, 4, 7] -> "2-4, 7"."""
+    runs: list[list[int]] = []
+    for n in numbers:
+        if runs and n == runs[-1][1] + 1:
+            runs[-1][1] = n
+        else:
+            runs.append([n, n])
+    return ", ".join(f"{a}-{b}" if a != b else str(a) for a, b in runs)
 
 
 _tika_pool: ThreadPoolExecutor | None = None

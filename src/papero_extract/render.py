@@ -252,8 +252,13 @@ def to_markdown(
     `math="latex"` writes the math inside paragraphs as `$…$` instead of <sup>/<sub>.
     `figure_text=False` leaves out the words printed inside the figures (axis titles, map
     names), which the image already shows. `page_breaks` opens every page with
-    `<!-- página N -->`, the first one included."""
-    out: list[str] = []
+    `<!-- página N -->`, the first one included. Pages whose text is unreadable (fonts
+    without a Unicode map) are announced in a comment at the top."""
+    out: list[str] = [
+        f"<!-- papero: aviso: {w.split(': ', 1)[1]} -->"
+        for w in doc.warnings
+        if w.startswith("unmapped_pages: ")
+    ]
     for page in doc.pages:
         if page_breaks:
             out.append(f"<!-- página {page.number} -->")
