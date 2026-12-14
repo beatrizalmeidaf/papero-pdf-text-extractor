@@ -101,6 +101,8 @@ def _fold_math(text: str) -> str:
 
 
 def _kind(inner: str) -> str:
+    if _ARROW in inner:
+        return "expr"
     folded = _fold_math(inner)
     kind = _plain_kind(folded)
     if kind in ("word", "ident", "var") and folded != inner:
@@ -219,6 +221,7 @@ def _unbracketed(group: str) -> str:
 
 def latexify(piece: str) -> str:
     """A stretch of math, as text, to LaTeX: "10⁶" -> "10^{6}", "tg x" -> "{tg} x"."""
+    piece = _VECTOR.sub(lambda m: _VEC_OPEN + m.group(1) + _VEC_CLOSE, piece)
     out = _WORD.sub(_name, latex_escape(_fold_math(piece)))
     out = sqrt_args(out)
     out = _MARKED_FRACTION.sub(
@@ -229,7 +232,13 @@ def latexify(piece: str) -> str:
     out = _SUB_RUN.sub(lambda m: "_{" + "".join(_SUB[c] for c in m.group()) + "}", out)
     out = _SCRIPT_GROUP.sub(lambda m: m.group(1) + "{" + m.group(2) + "}", out)
     out = re.sub(r"(\^\{[^{}]*\})\s*\^\{\\circ\}", r"\1\\,{}^{\\circ}", out)
+    out = out.replace(_VEC_OPEN, "\\overrightarrow{").replace(_VEC_CLOSE, "}")
     return latex_repair(re.sub(r" +", " ", out).strip())
+
+
+_ARROW = "\u20d7"
+_VECTOR = re.compile(r"(\w)\u20d7")
+_VEC_OPEN, _VEC_CLOSE = "\ue200", "\ue201"
 
 
 def inline_latex(text: str) -> str:

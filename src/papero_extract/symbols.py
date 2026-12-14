@@ -137,6 +137,10 @@ WORD_SCRIPT = frozenset(
 )
 
 
+VECTOR_ARROW = "\u20d7"  # MathType's "MT Extra" draws the arrow of a vector over its letter
+# with the code of Symbol's ρ.
+
+
 def normalize_char(ch: str, font: str = "") -> str:
     """Ligatures -> letters, Symbol/Wingdings glyphs -> real symbols, odd spaces -> space."""
     if ch in LIGATURES:
@@ -147,7 +151,12 @@ def normalize_char(ch: str, font: str = "") -> str:
         first, second = (PUA_SYMBOL, PUA_WINGDINGS)
         if "wingding" in font.lower():
             first, second = second, first
-        return first.get(ch) or second.get(ch) or ch
+        ch = first.get(ch) or second.get(ch) or ch
+        if ch == "ρ" and "mt-extra" in font.lower().replace(" ", "-"):
+            return VECTOR_ARROW
+        return ch
+    if ch == "ρ" and "mt-extra" in font.lower().replace(" ", "-"):
+        return VECTOR_ARROW
     if ch in _SPACES:
         return " "
     if ch in _INVISIBLE:

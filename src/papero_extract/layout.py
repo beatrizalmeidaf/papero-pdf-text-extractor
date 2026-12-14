@@ -39,6 +39,7 @@ from .symbols import (
     SPACING_ACCENTS,
     SUBSCRIPT,
     SUPERSCRIPT,
+    VECTOR_ARROW,
     WORD_SCRIPT,
     compose_accent,
     is_math_font,
@@ -937,6 +938,8 @@ def read_chars(page: pdfium.PdfPage, crop: tuple[float, float, float, float], te
             c = chr(u)
         else:
             c = "-" if u in _HYPHEN_MARKS else normalize_char(chr(u), fonts[fi].name)
+        if c == "ρ" and "mt-extra" in fonts[fi].name.lower().replace(" ", "-"):
+            c = VECTOR_ARROW
         if negate:
             c, negate = NEGATED.get(c, c), False
         if not c or c.isspace():
@@ -1353,6 +1356,28 @@ def read_graphics(page: pdfium.PdfPage, crop, width: float, height: float) -> Gr
 
     walk(page.raw, identity, False)
     return g
+
+
+def _vector_arrows(chars: list[Char]) -> list[Char]:
+    """The arrow of a vector is a glyph of its own set over its letter, on the line above:
+    it goes onto the letter ("F⃗", written \\overrightarrow{F}), or out, when no letter is
+    under it."""
+    arrows = [c for c in chars if c.c == VECTOR_ARROW]
+    if not arrows:
+        return chars
+    for a in arrows:
+        under = [
+            c
+            for c in chars
+            if c.c.isalpha()
+            and min(c.x1, a.x1 + 1) - max(c.x0, a.x0 - 1) > 0
+            and c.cy > a.cy
+            and -c.size * 0.6 <= c.y0 - a.y1 <= c.size * 0.8
+        ]
+        if under:
+            base = min(under, key=lambda c: c.y0 - a.y1)
+            base.c += VECTOR_ARROW
+    return [c for c in chars if c.c != VECTOR_ARROW]
 
 
 def _drop_caps(chars: list[Char]) -> list[Char]:
@@ -3591,6 +3616,7 @@ def analyze_page(pdf: pdfium.PdfDocument, index: int, opts: LayoutOptions) -> Pa
         chars, rotated, fonts, map_errors = read_chars(page, crop, is_tex_producer(producer))
         chars = _readable(chars, fonts, width, height)
         rotated = _readable(rotated, fonts, width, height)
+        chars = _vector_arrows(chars)
         g = read_graphics(page, crop, width, height)
         if any(f.white for f in fonts):
             chars, rotated = _visible(page, chars + rotated, fonts, g, width, height, rotated)

@@ -41,6 +41,7 @@ const foldMath = (text) =>
   [...text].map((c) => { const cp = c.codePointAt(0); return (cp >= 0x1d400 && cp <= 0x1d7ff) || c === "ℎ" ? c.normalize("NFKC") : c; }).join("");
 
 function kindOf(inner) {
+  if (inner.includes("\u20d7")) return "expr";
   const folded = foldMath(inner);
   const kind = plainKindOf(folded);
   if ((kind === "word" || kind === "ident" || kind === "var") && folded !== inner) {
@@ -117,6 +118,7 @@ const unbracket = (group) => (group.startsWith("(") && group.endsWith(")") ? gro
 
 const MARKED_FRACTION = /\u2063?(\([^()]*\)|[^\s()\u2044\u2063\u2064]+)\u2044(\([^()]*\)|[^\s()\u2044\u2063\u2064]*[^\s()\u2044\u2063\u2064.,;:])\u2064?/g;
 export function latexify(piece) {
+  piece = piece.replace(/([\p{L}\p{N}_])\u20d7/gu, "\ue200$1\ue201");
   const out = sqrtArgs(latexEscape(foldMath(piece)).replace(WORD, nameOf));
   return latexRepair(out
     .replace(MARKED_FRACTION, (_, a, b) => `\\frac{${unbracket(a)}}{${unbracket(b)}}`)
@@ -125,6 +127,7 @@ export function latexify(piece) {
     .replace(SUB_RUN, (run) => `_{${[...run].map((c) => SUB.get(c)).join("")}}`)
     .replace(/([\^_])\(([^()]*)\)/g, "$1{$2}")
     .replace(/(\^\{[^{}]*\})\s*\^\{\\circ\}/g, "$1\\,{}^{\\circ}")
+    .replace(/\ue200/g, "\\overrightarrow{").replace(/\ue201/g, "}")
     .replace(/ +/g, " ")
     .trim());
 }

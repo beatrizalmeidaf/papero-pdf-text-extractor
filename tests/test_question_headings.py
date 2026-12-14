@@ -120,3 +120,18 @@ def test_a_label_in_a_margin_column_opens_its_question(tmp_path):
     q44, q45 = md.index("## QUESTÃO 44"), md.index("## QUESTÃO 45")
     assert q44 < md.index("Considere a reação") < md.index("(B) 12") < q45 < md.index("O iodo-131")
     assert "45 " not in md.replace("## QUESTÃO 45", "")
+
+
+def test_mathtype_vector_arrow_goes_onto_its_letter():
+    from papero_extract.layout import _vector_arrows
+    from papero_extract.symbols import VECTOR_ARROW, normalize_char
+
+    assert normalize_char("", "DHMNKN+MT-Extra") == VECTOR_ARROW
+    assert normalize_char("", "Symbol") == "ρ"
+    arrow = Char(VECTOR_ARROW, 10.5, 0, 14, 8, 0)
+    letter = Char("F", 10, 8, 16, 20, 0)
+    word = Char("e", 40, 8, 46, 20, 0)
+    assert [c.c for c in _vector_arrows([arrow, letter, word])] == ["F⃗", "e"]
+    assert inline_latex("da Terra, F⃗_(Terra), e da Lua") == (
+        "da Terra, $\\overrightarrow{F}_{Terra}$, e da Lua"
+    )

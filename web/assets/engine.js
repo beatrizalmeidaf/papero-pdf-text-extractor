@@ -65,6 +65,7 @@ const WORD_MATH = (() => {
   });
   return m;
 })();
+const VECTOR_ARROW = "\u20d7";
 function normalizeChar(ch, font = "") {
   if (LIGATURES[ch]) return LIGATURES[ch];
   const low = font.toLowerCase();
@@ -73,8 +74,11 @@ function normalizeChar(ch, font = "") {
   if (cp >= 0xf000 && cp <= 0xf0ff) {
     const code = cp - 0xf000;
     const [a, b] = font.toLowerCase().includes("wingding") ? [WINGDINGS, SYMBOL_FONT] : [SYMBOL_FONT, WINGDINGS];
-    return a[code] || b[code] || ch;
+    ch = a[code] || b[code] || ch;
   }
+  // MathType's "MT Extra" draws the arrow of a vector over its letter with the code of ρ.
+  if (ch === "ρ" && low.replace(/ /g, "-").includes("mt-extra")) return VECTOR_ARROW;
+  if (cp >= 0xf000 && cp <= 0xf0ff) return ch;
   if (SPACES.has(cp)) return " ";
   if (INVISIBLE.has(cp)) return "";
   return ch;
@@ -482,6 +486,23 @@ class Span {
   }
   get width() { return this.x1 - this.x0; }
   get height() { return this.y1 - this.y0; }
+}
+
+// The arrow of a vector, a glyph of its own over its letter on the line above: onto the
+// letter ("F⃗"), or out when no letter is under it (see layout._vector_arrows).
+function vectorArrows(chars) {
+  const arrows = chars.filter((c) => c.c === VECTOR_ARROW);
+  if (!arrows.length) return chars;
+  for (const a of arrows) {
+    const acy = (a.y0 + a.y1) / 2;
+    const under = chars.filter((c) => /^\p{L}/u.test(c.c) && Math.min(c.x1, a.x1 + 1) - Math.max(c.x0, a.x0 - 1) > 0 &&
+      (c.y0 + c.y1) / 2 > acy && c.y0 - a.y1 >= -(c.y1 - c.y0) * 0.6 && c.y0 - a.y1 <= (c.y1 - c.y0) * 0.8);
+    if (under.length) {
+      const base = under.reduce((m, c) => (c.y0 - a.y1 < m.y0 - a.y1 ? c : m));
+      base.c += VECTOR_ARROW;
+    }
+  }
+  return chars.filter((c) => c.c !== VECTOR_ARROW);
 }
 
 function dropCaps(chars) {
@@ -2255,6 +2276,7 @@ async function analyzePage(pdf, number, opts) {
     ({ chars, rotated, fonts } = await readChars(page, viewport, await page.getTextContent()));
   }
   chars = await readUnmapped(page, readable(chars, width, height));
+  chars = vectorArrows(chars);
   chars = visibleOnly(chars, g);
   rotated = visibleOnly(readable(rotated, width, height), g);
   chars = typesetMath(chars, g);
@@ -3182,6 +3204,7 @@ export async function pageGlyphs(pdf, number) {
   let { chars, rotated, fonts } = readGlyphs(page, viewport, ops, tex);
   if (!chars.length && !rotated.length) ({ chars, rotated, fonts } = await readChars(page, viewport, await page.getTextContent()));
   chars = await readUnmapped(page, readable(chars, width, height));
+  chars = vectorArrows(chars);
   chars = typesetMath(visibleOnly(chars, g), g);
   rotated = visibleOnly(readable(rotated, width, height), g);
   return { chars, rotated, fonts, width, height, graphics: g };
