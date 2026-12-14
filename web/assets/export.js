@@ -1,6 +1,6 @@
 
 import { bands } from "./columns.js";
-import { inlineLatex, latexify, mathSpans, scriptText } from "./mathtext.js";
+import { inlineLatex, latexify, looseMath, mathSpans, scriptText } from "./mathtext.js";
 
 const FURNITURE = new Set(["header", "footer", "page_number"]);
 const BOM = String.fromCharCode(0xfeff);
@@ -29,13 +29,14 @@ export const toText = (doc, { math = "unicode" } = {}) =>
   unmarked(doc.pages.map((p) => blocksToText(contentBlocks(p), math)).filter((t) => t.trim()).join("\n\n"));
 
 const mdCell = (t) => String(t).replace(/\|/g, "\\|").replace(/\n/g, "<br>").trim();
-export function mdTable(rows) {
+export function mdTable(rows, math = "unicode") {
+  const cell = (t) => mdCell(math !== "unicode" ? String(t).split("\n").map(inlineLatex).join("\n") : t);
   const width = Math.max(...rows.map((r) => r.length));
   const full = rows.map((r) => [...r, ...Array(width - r.length).fill("")]);
   return [
-    "| " + full[0].map(mdCell).join(" | ") + " |",
+    "| " + full[0].map(cell).join(" | ") + " |",
     "|" + Array(width).fill("---").join("|") + "|",
-    ...full.slice(1).map((r) => "| " + r.map(mdCell).join(" | ") + " |"),
+    ...full.slice(1).map((r) => "| " + r.map(cell).join(" | ") + " |"),
   ].join("\n");
 }
 function imageMd(b, images, alt) {
@@ -87,7 +88,7 @@ function mdInlineLatex(b) {
     for (let k = start; k <= end; k++) {
       if (k === end || looks[k] !== looks[at]) {
         if (at < k) {
-          const piece = text.slice(at, k).replace(/\*/g, "\\*").replace(/\$/g, "\\$");
+          const piece = looseMath(text.slice(at, k).replace(/\*/g, "\\*").replace(/\$/g, "\\$"));
           out += emphasis(piece, looks[at].startsWith("true"), looks[at].endsWith("true"));
         }
         at = k;
@@ -134,7 +135,7 @@ export function blockMarkdown(b, images = "ref", math = "unicode", figureText = 
       return "  ".repeat(b.level || 0) + `${marker} ${mdInline(b, math)}`;
     }
     case "table":
-      return b.rows ? mdTable(b.rows) : b.text;
+      return b.rows ? mdTable(b.rows, math) : b.text;
     case "formula": {
       if (b.marker) return `${b.marker} $${b.latex || b.text}$`;
       if (math === "latex-inline") return `$${b.latex || b.text}$` + (b.number ? `  ${b.number}` : "");
@@ -172,7 +173,98 @@ export function toMarkdown(doc, { images = "ref", pageBreaks = false, math = "un
       prev = b;
     }
   });
-  return unmarked(out.join("\n\n").trim()) + "\n";
+  return unmarked(questionHeadings(out.join("\n\n")).trim()) + "\n";
+}
+const Q_LABEL = /^(#{1,6}\s+)?(?:\*\*)?\s*quest\s?[ãa]o\s*(?:\*\*)?\s*(?:n\.?\s*[º°o]?\.?\s*)?(\d{1,3})\s*[.:–-]?\s*(?:\*\*)?\s*(.*)$/i;
+const Q_BOLD_LABEL = /^\*\*\s*quest\s?[ãa]o\s*(?:n\.?\s*[º°o]?\.?\s*)?(\d{1,3})\s*[.:–-]?\s*\*\*\s*(.+)$/i;
+const Q_ALONE = /^(?:#{1,6}\s+)?(?:\*\*)?\s*quest\s?[ãa]o\s*(?:\*\*)?\s*$/i;
+const Q_NUMBER_ALONE = /^(?:#{1,6}\s+)?(?:\*\*)?\s*(\d{1,3})\s*(?:\*\*)?\s*$/;
+const ANY_LABEL = /^(?:#{1,6}\s+)?(?:\*\*)?\s*quest\s?[ãa]o\s*(?:\*\*)?\s*(?:\d|$)/im;
+const NUMBER_ALONE = /^(?:#{1,6}\s+)?(?:\*\*)?(\d{1,3})(?:\*\*)?\s*$/;
+// The paragraphs that are only a number and count on through the exam (01, 02, 03…):
+// the longest such run, if it has 5 or more (see render._numbered_run).
+function numberedRun(paras) {
+  const chains = new Map();
+  paras.forEach((para, i) => {
+    const m = para.includes("\n") ? null : para.trimEnd().match(NUMBER_ALONE);
+    if (!m) return;
+    const v = parseInt(m[1], 10);
+    const a = chains.get(v - 1) || [], b = chains.get(v - 2) || [];
+    const chain = [...(b.length > a.length ? b : a), i];
+    if (chain.length > (chains.get(v) || []).length) chains.set(v, chain);
+  });
+  let longest = [];
+  for (const c of chains.values()) if (c.length > longest.length) longest = c;
+  return new Set(longest.length >= 5 ? longest : []);
+}
+const countBold = (t) => (t.match(/\*\*/g) || []).length;
+
+// The lines of one paragraph, with each question label taken out as its own heading
+// (see render._split_labels).
+function splitLabels(lines) {
+  const out = [];
+  let buf = [];
+  let bold = false;
+  const flush = () => {
+    let text = buf.join("\n").trimEnd();
+    if (text.replace(/[*\s]/g, "")) out.push(text);
+    buf = [];
+  };
+  for (const line of lines) {
+    const b = line.trimEnd().match(Q_BOLD_LABEL);
+    if (b && !bold) {
+      flush();
+      out.push(`## QUESTÃO ${b[1]}`);
+      buf.push(b[2]);
+      continue;
+    }
+    const m = line.trimEnd().match(Q_LABEL);
+    if (!m || (m[3] && !m[1])) {
+      buf.push((bold && !buf.length ? "**" : "") + line);
+      bold = false;
+      continue;
+    }
+    if (buf.length && countBold(buf.join("\n")) % 2) {
+      buf[buf.length - 1] = buf[buf.length - 1].trimEnd() + "**";
+      bold = true;
+    }
+    flush();
+    out.push(`## QUESTÃO ${m[2]}`);
+    if (countBold(line) % 2 === 1) bold = !bold;
+    if (m[3]) {
+      buf.push((bold ? "**" : "") + m[3]);
+      bold = false;
+    }
+  }
+  if (buf.length && bold) buf[0] = "**" + buf[0];
+  flush();
+  return out;
+}
+
+// Every question opens with one heading, "## QUESTÃO 06" (see render.question_headings).
+export function questionHeadings(md) {
+  const paras = md.split("\n\n");
+  const out = [];
+  // A number alone is a question only where the word is never printed.
+  const numbered = ANY_LABEL.test(md) ? new Set() : numberedRun(paras);
+  for (let k = 0; k < paras.length; k++) {
+    const lines = paras[k].split("\n");
+    if (lines.length === 1 && Q_ALONE.test(lines[0].trimEnd()) && k + 1 < paras.length) {
+      const i = paras[k + 1].indexOf("\n");
+      const first = i < 0 ? paras[k + 1] : paras[k + 1].slice(0, i);
+      const rest = i < 0 ? "" : paras[k + 1].slice(i + 1);
+      const n = first.trimEnd().match(Q_NUMBER_ALONE);
+      if (n) {
+        out.push(`## QUESTÃO ${n[1]}`);
+        if (rest.trim()) out.push(rest);
+        k++;
+        continue;
+      }
+    }
+    if (numbered.has(k)) out.push(`## QUESTÃO ${paras[k].trimEnd().match(NUMBER_ALONE)[1]}`);
+    else out.push(...splitLabels(lines));
+  }
+  return out.join("\n\n");
 }
 const unmarked = (text) => text.replace(/\u2044/g, "/").replace(/[\u2063\u2064]/g, "");
 

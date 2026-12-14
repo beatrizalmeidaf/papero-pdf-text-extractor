@@ -92,9 +92,11 @@ def _inner(core: str) -> str:
 
 
 def _fold_math(text: str) -> str:
-    """Letters and digits of the math alphabets (𝑛, 𝜃, 𝐁, 𝟐) as plain ones."""
+    """Letters and digits of the math alphabets (𝑛, 𝜃, 𝐁, 𝟐) as plain ones; the italic h of
+    the alphabet is ℎ (U+210E), outside it."""
     return "".join(
-        unicodedata.normalize("NFKC", c) if 0x1D400 <= ord(c) <= 0x1D7FF else c for c in text
+        unicodedata.normalize("NFKC", c) if 0x1D400 <= ord(c) <= 0x1D7FF or c == "ℎ" else c
+        for c in text
     )
 
 
@@ -235,6 +237,18 @@ def inline_latex(text: str) -> str:
     out = []
     at = 0
     for start, end in math_spans(text):
-        out.append(text[at:start] + "$" + latexify(text[start:end]) + "$")
+        out.append(loose_math(text[at:start]) + "$" + latexify(text[start:end]) + "$")
         at = end
-    return "".join(out) + text[at:]
+    return "".join(out) + loose_math(text[at:])
+
+
+_SCRIPT_DIGITS = "\u2070-\u2079\u2080-\u2089\u00b2\u00b3\u00b9"
+_LOOSE_MATH = re.compile(
+    rf"[\w{_SCRIPT_DIGITS}]*[\U0001D400-\U0001D7FF\u210E][\w{_SCRIPT_DIGITS}]*"
+)
+
+
+def loose_math(text: str) -> str:
+    """A letter of the math alphabets left in the prose ("a frequência (𝑓)") is math all the
+    same: written as `$f$`, not as the italic character."""
+    return _LOOSE_MATH.sub(lambda m: "$" + latexify(m.group()) + "$", text)

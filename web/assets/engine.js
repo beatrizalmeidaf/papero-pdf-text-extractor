@@ -220,6 +220,7 @@ function drawnRoots(chars, g) {
       top - 0.6 * size <= y0 && y0 <= top + 0.2 * size &&
       Math.abs(Math.max(...inside.map((c) => c.y1)) - y1) <= 0.4 * size)) continue;
     const group = [...inside].sort((p, q) => p.x0 - q.x0);
+    if (midWord(group, chars, size)) continue;
     const head = group[0];
     const wrap = group.length > 1 && !group.every((c) => /^[0-9]$/.test(c.c));
     added.push(glyph(index.length ? ROOT_SIGNS[index[0].c] : "√", x0, head.y0, head.x0 - 0.04, head.y1, head));
@@ -236,6 +237,14 @@ function drawnRoots(chars, g) {
   return [...chars.filter((c) => !dropped.includes(c)), ...added];
 }
 const ROOT_SIGNS = { 3: "∛", 4: "∜" };
+// The drawing ends inside a word: the frame of a label ("QUE|STÃO 01"), not a root's bar.
+function midWord(group, chars, size) {
+  const last = group[group.length - 1];
+  if (!group.every((c) => /^\p{L}$/u.test(c.c))) return false;
+  const lcy = (last.y0 + last.y1) / 2;
+  return chars.some((c) => !group.includes(c) && /^\p{L}$/u.test(c.c) &&
+    c.x0 - last.x1 >= 0 && c.x0 - last.x1 <= 0.3 * size && Math.abs((c.y0 + c.y1) / 2 - lcy) <= 0.3 * size);
+}
 function rootIndex(inside) {
   const small = inside.filter((c) => c.c in ROOT_SIGNS), big = inside.filter((c) => !small.includes(c));
   if (small.length !== 1 || !big.length) return [];
@@ -366,8 +375,9 @@ function typesetMath(chars, g) {
     const closed = g.hrules.some(([yy, a, b]) => bottom - sz * 0.3 <= yy && yy <= bottom + sz * 0.5 &&
       Math.min(b, x1) - Math.max(a, x0) >= (x1 - x0) * 0.5 && a >= x0 - sz * 2 && b <= x1 + sz * 2);
     if (!hook.length || Math.min(...hook) > x0 - sz * 0.12 || closed) continue;
-    drawn.push([Math.min(...hook) - 1, top - 2, x1 + 1, bottom + 2]);
     const group = [...den].sort((a, b) => chars[a].x0 - chars[b].x0);
+    if (midWord(group.map((i) => chars[i]), chars, sz)) continue;
+    drawn.push([Math.min(...hook) - 1, top - 2, x1 + 1, bottom + 2]);
     const head = chars[group[0]];
     const wrap = mathGroup(group.map((i) => chars[i])) || (group.length > 1 && !group.every((i) => /\d/.test(chars[i].c)));
     const sign = [glyph("√", Math.min(...hook), head.y0, head.x0 - 0.04, head.y1, head, 0)];
@@ -2255,6 +2265,8 @@ async function analyzePage(pdf, number, opts) {
   for (const c of chars) { const k = Math.round(charSize(c) * 2) / 2; sizes.set(k, (sizes.get(k) || 0) + 1); }
   let body = 10, bestN = 0;
   for (const [k, n] of sizes) if (n > bestN) [body, bestN] = [k, n];
+  let labels;
+  [labels, spans] = marginQuestionLabels(spans, body, width);
 
   const charts = chartRegions(g, width, height, spans);
   charts.push(...schematicBars(g, spans, width * height));
@@ -2266,6 +2278,7 @@ async function analyzePage(pdf, number, opts) {
 
   const atoms = spans.map((s) => atom("span", s.x0, s.y0, s.x1, s.y1, { span: s }));
   for (const b of [...tables, ...figures]) atoms.push(atom(b.type, ...b.bbox, { block: b }));
+  atoms.push(...labels);
   const textGaps = pageGaps.length <= 2 ? pageGaps : [];
   const bands = readingOrder(atoms, Math.max(GUTTER_MIN, body * 0.8), textGaps, proseGutters(spans, textGaps));
 
@@ -2610,6 +2623,65 @@ function joinOptionTails(pages) {
     p.blocks = keep;
   }
 }
+const QUESTION_WORD = /^quest[ãa]o$/i;
+const nfc = (cs) => cs.map((c) => c.c).join("").normalize("NFC");
+// The word and the number read as one span, the word as exponents of the number
+// ("1^(QU)8^(ESTÃO)"): apart (see layout._interleaved).
+function interleavedLabel(s, body) {
+  const digits = s.chars.filter((c) => /^[0-9]$/.test(c.c) && c.y1 - c.y0 >= body * 1.8);
+  const letters = s.chars.filter((c) => !digits.includes(c)).sort((a, b) => a.x0 - b.x0);
+  if (digits.length < 1 || digits.length > 3 || !letters.length || !QUESTION_WORD.test(nfc(letters))) return [s];
+  return [new Span(letters, s.fonts), new Span(digits, s.fonts)];
+}
+// "QUESTÃO" read with the line of text it stands beside, across a wide gap or set smaller.
+function wordFirst(s, body) {
+  const cs = s.chars;
+  for (const n of [7, 8]) {
+    if (cs.length <= n || !QUESTION_WORD.test(nfc(cs.slice(0, n)))) continue;
+    const gap = cs[n].x0 - cs[n - 1].x1;
+    if (gap > body * 0.8 || (gap > body * 0.4 && cs[0].y1 - cs[0].y0 < (cs[n].y1 - cs[n].y0) * 0.9)) {
+      return [new Span(cs.slice(0, n), s.fonts), new Span(cs.slice(n), s.fonts)];
+    }
+  }
+  return [s];
+}
+function bigDigits(s, body) {
+  let k = 0;
+  while (k < s.chars.length && /^[0-9]$/.test(s.chars[k].c) && s.chars[k].y1 - s.chars[k].y0 >= body * 1.8) k++;
+  return k <= 3 ? k : 0;
+}
+// UERJ prints "QUESTÃO" over a large number in a column of its own, left of the question:
+// one heading, set on the first line of the question (see layout._margin_question_labels).
+function marginQuestionLabels(spans, body, width) {
+  if (!spans.some((s) => /quest[ãa]o/i.test(s.text))) return [[], spans];
+  spans = spans.flatMap((s) => interleavedLabel(s, body)).flatMap((s) => wordFirst(s, body));
+  const words = spans.filter((s) => QUESTION_WORD.test(s.text.trim()));
+  const taken = new Set();
+  const labels = [];
+  for (const word of words) {
+    let number = spans.find((s) => !taken.has(s) && s !== word && bigDigits(s, body) &&
+      Math.min(s.chars[0].x1, word.x1) - Math.max(s.x0, word.x0) > 0 &&
+      word.y0 - 2 <= s.y0 && s.y0 <= word.y1 + s.size);
+    if (!number) continue;
+    const k = bigDigits(number, body);
+    if (k < number.chars.length) {
+      const rest = new Span(number.chars.slice(k), number.fonts);
+      const head = new Span(number.chars.slice(0, k), number.fonts);
+      spans[spans.indexOf(number)] = head;
+      spans.push(rest);
+      number = head;
+    }
+    taken.add(word); taken.add(number);
+    const x0 = Math.min(word.x0, number.x0), x1 = Math.max(word.x1, number.x1);
+    if (x0 >= width || x1 <= 0) continue;
+    const beside = spans.filter((s) => s !== word && s !== number && s.x0 >= x1 && s.y0 < word.y1 && s.y1 > word.y0);
+    const label = newBlock("heading", [x0, word.y0, x1, word.y1], { text: `QUESTÃO ${number.text.trim()}`, level: 2 });
+    const right = beside.length ? Math.max(...beside.map((t) => t.x1)) : x1;
+    labels.push(atom("heading", x0, word.y0, right, word.y1, { block: label }));
+  }
+  return [labels, spans.filter((s) => !taken.has(s))];
+}
+
 function isolateQuestionLabels(p) {
   const out = [];
   for (const b of p.blocks) {

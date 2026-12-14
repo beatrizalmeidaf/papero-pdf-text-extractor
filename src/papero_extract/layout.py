@@ -21,6 +21,7 @@ import ctypes
 import io
 import math
 import re
+import unicodedata
 from collections import Counter
 from dataclasses import dataclass, field
 from functools import cached_property
@@ -386,6 +387,8 @@ def _drawn_roots(chars: list[Char], g: Graphics) -> list[Char]:
         ):
             continue
         group = sorted(inside, key=lambda c: c.x0)
+        if _mid_word(group, chars, size):
+            continue
         head = group[0]
         wrap = len(group) > 1 and not all(c.c.isdigit() for c in group)
         sign = _ROOT_SIGNS[index[0].c] if index else "√"
@@ -403,6 +406,19 @@ def _drawn_roots(chars: list[Char], g: Graphics) -> list[Char]:
 
 
 _ROOT_SIGNS = {"3": "∛", "4": "∜"}
+
+
+def _mid_word(group: list[Char], chars: list[Char], size: float) -> bool:
+    """The drawing ends inside a word: the frame of a label ("QUE|STÃO 01", the corner of
+    the box drawn over its first letters), not the bar of a root."""
+    last = group[-1]
+    if not all(c.c.isalpha() for c in group):
+        return False
+    return any(
+        c.c.isalpha() and 0 <= c.x0 - last.x1 <= 0.3 * size and abs(c.cy - last.cy) <= 0.3 * size
+        for c in chars
+        if c not in group
+    )
 
 
 def _root_index(inside: list[Char]) -> list[Char]:
@@ -635,8 +651,10 @@ def _typeset_math(chars: list[Char], g: Graphics) -> list[Char]:
         )
         if not hook or min(hook) > x0 - size * 0.12 or closed:
             continue
-        drawn.append((min(hook) - 1, top - 2, x1 + 1, bottom + 2))
         group = sorted(den, key=lambda i: chars[i].x0)
+        if _mid_word([chars[i] for i in group], chars, size):
+            continue
+        drawn.append((min(hook) - 1, top - 2, x1 + 1, bottom + 2))
         head = chars[group[0]]
         wrap = _math_group([chars[i] for i in group]) or (
             len(group) > 1 and not all(chars[i].c.isdigit() for i in group)
@@ -3582,6 +3600,7 @@ def analyze_page(pdf: pdfium.PdfDocument, index: int, opts: LayoutOptions) -> Pa
         rot_spans = [Span(grp, fonts) for grp in _group_rotated(rotated)]
         sizes: Counter = Counter(round(c.size * 2) / 2 for c in chars)
         body = sizes.most_common(1)[0][0] if sizes else 10.0
+        labels, spans = _margin_question_labels(spans, body, width)
 
         charts = chart_regions(g, width, height)
         charts += _schematic_bars(g, spans, width * height)
@@ -3593,6 +3612,7 @@ def analyze_page(pdf: pdfium.PdfDocument, index: int, opts: LayoutOptions) -> Pa
 
         atoms = [Atom("span", s.x0, s.y0, s.x1, s.y1, span=s) for s in spans]
         atoms += [Atom(b.type, *b.bbox, block=b) for b in tables + figures]
+        atoms += labels
         text_gaps = page_gaps if len(page_gaps) <= 2 else []
         bands = reading_order(
             atoms, max(GUTTER_MIN, body * 0.8), text_gaps, _prose_gutters(spans, text_gaps)
@@ -3866,6 +3886,107 @@ def _join_option_tails(pages: list[Page]) -> None:
             keep.append(b)
             prev, prev_page = b, p
         p.blocks = keep
+
+
+_QUESTION_WORD = re.compile(r"quest[ãa]o", re.I)
+_LABEL_NUMBER = re.compile(r"\d{1,3}")
+
+
+def _word_first(s: Span, body: float) -> list[Span]:
+    """ "QUESTÃO" read with the line of text it stands beside, across a wide gap or set
+    smaller than it: apart."""
+    cs = s.chars
+    for n in (7, 8):
+        head = unicodedata.normalize("NFC", "".join(c.c for c in cs[:n]))
+        if (
+            _QUESTION_WORD.fullmatch(head)
+            and len(cs) > n
+            and (
+                cs[n].x0 - cs[n - 1].x1 > body * 0.8
+                or (cs[n].x0 - cs[n - 1].x1 > body * 0.4 and cs[0].size < cs[n].size * 0.9)
+            )
+        ):
+            return [Span(cs[:n], s.fonts), Span(cs[n:], s.fonts)]
+    return [s]
+
+
+def _interleaved(s: Span, body: float) -> list[Span]:
+    """The word and the number read as one span, the word as exponents of the number
+    ("1^(QU)8^(ESTÃO)"): apart, the word in its letters and the number in its digits."""
+    digits = [c for c in s.chars if c.c.isdigit() and c.size >= body * 1.8]
+    letters = [c for c in s.chars if c not in digits]
+    if not 1 <= len(digits) <= 3 or not letters:
+        return [s]
+    word = unicodedata.normalize("NFC", "".join(c.c for c in sorted(letters, key=lambda c: c.x0)))
+    if not _QUESTION_WORD.fullmatch(word):
+        return [s]
+    return [Span(sorted(letters, key=lambda c: c.x0), s.fonts), Span(digits, s.fonts)]
+
+
+def _big_digits(s: Span, body: float) -> int:
+    """How many characters at the start of the span are digits set large (1 to 3)."""
+    k = 0
+    while k < len(s.chars) and s.chars[k].c.isdigit() and s.chars[k].size >= body * 1.8:
+        k += 1
+    return k if k <= 3 else 0
+
+
+def _margin_question_labels(
+    spans: list[Span], body: float, width: float
+) -> tuple[list[Atom], list[Span]]:
+    """UERJ prints "QUESTÃO" over a large number ("45", four lines tall) in a column of its
+    own, left of the question: read on the lines of the text, the word opened the first line
+    and the number the second ("**QUESTÃO** O iodo-131…", "45 o estudo…"), or the number
+    was read with the text ("04 A obra de arte"). The pair is one heading, set on the first
+    line of the question; for the reading order it spans that line, or the narrow column of
+    labels would be read as a column of the page. A pair set beyond the edge of the page
+    (the next page's label, left on this one outside its box) is not printed: dropped."""
+    if not any(_QUESTION_WORD.search(s.text) for s in spans):
+        return [], spans
+    spans = [piece for s in spans for piece in _interleaved(s, body)]
+    spans = [piece for s in spans for piece in _word_first(s, body)]
+    words = [s for s in spans if _QUESTION_WORD.fullmatch(s.text.strip())]
+    taken: set[int] = set()
+    labels: list[Atom] = []
+    for word in words:
+        number = next(
+            (
+                s
+                for s in spans
+                if id(s) not in taken
+                and s is not word
+                and _big_digits(s, body)
+                and min(s.chars[0].x1, word.x1) - max(s.x0, word.x0) > 0
+                and word.y0 - 2 <= s.y0 <= word.y1 + s.size
+            ),
+            None,
+        )
+        if number is None:
+            continue
+        k = _big_digits(number, body)
+        if k < len(number.chars):
+            rest = Span(number.chars[k:], number.fonts)
+            spans[spans.index(number)] = number = Span(number.chars[:k], number.fonts)
+            spans.append(rest)
+        x0, x1 = min(word.x0, number.x0), max(word.x1, number.x1)
+        beside = [
+            s
+            for s in spans
+            if s is not word
+            and s is not number
+            and s.x0 >= x1
+            and s.y0 < word.y1
+            and s.y1 > word.y0
+        ]
+        taken |= {id(word), id(number)}
+        if x0 >= width or x1 <= 0:
+            continue
+        label = Block(
+            "heading", (x0, word.y0, x1, word.y1), text=f"QUESTÃO {number.text.strip()}", level=2
+        )
+        right = max((t.x1 for t in beside), default=x1)
+        labels.append(Atom("heading", x0, word.y0, right, word.y1, block=label))
+    return labels, [s for s in spans if id(s) not in taken]
 
 
 _GLUED_LABEL = re.compile(r"^((?:[A-Z]\s+){1,4})((?:QUEST[ÃA]O|Quest[ãa]o)\s+\d{1,3})$")

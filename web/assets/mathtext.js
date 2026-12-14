@@ -38,7 +38,7 @@ function innerOf(core) {
 }
 
 const foldMath = (text) =>
-  [...text].map((c) => { const cp = c.codePointAt(0); return cp >= 0x1d400 && cp <= 0x1d7ff ? c.normalize("NFKC") : c; }).join("");
+  [...text].map((c) => { const cp = c.codePointAt(0); return (cp >= 0x1d400 && cp <= 0x1d7ff) || c === "ℎ" ? c.normalize("NFKC") : c; }).join("");
 
 function kindOf(inner) {
   const folded = foldMath(inner);
@@ -132,11 +132,14 @@ export function latexify(piece) {
 export function inlineLatex(text) {
   let out = "", at = 0;
   for (const [start, end] of mathSpans(text)) {
-    out += text.slice(at, start) + "$" + latexify(text.slice(start, end)) + "$";
+    out += looseMath(text.slice(at, start)) + "$" + latexify(text.slice(start, end)) + "$";
     at = end;
   }
-  return out + text.slice(at);
+  return out + looseMath(text.slice(at));
 }
+// A letter of the math alphabets left in the prose ("a frequência (𝑓)") is math all the same.
+const LOOSE_MATH = /[\p{L}\p{N}_\u2070-\u2079\u2080-\u2089\u00b2\u00b3\u00b9]*[\u{1D400}-\u{1D7FF}\u210E][\p{L}\p{N}_\u2070-\u2079\u2080-\u2089\u00b2\u00b3\u00b9]*/gu;
+export const looseMath = (text) => text.replace(LOOSE_MATH, (m) => "$" + latexify(m) + "$");
 
 export function scriptText(core, up) {
   if (up || core.startsWith("–")) core = core.replace(/–/g, "−");

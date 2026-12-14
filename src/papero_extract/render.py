@@ -11,7 +11,7 @@ from collections.abc import Iterable
 from typing import TYPE_CHECKING, Literal
 
 from .columns import bands
-from .mathtext import inline_latex, latexify, math_spans, script_text
+from .mathtext import inline_latex, latexify, loose_math, math_spans, script_text
 from .model import FURNITURE, Block
 
 if TYPE_CHECKING:
@@ -52,12 +52,19 @@ def _md_cell(text: str) -> str:
     return text.replace("|", "\\|").replace("\n", "<br>").strip()
 
 
-def md_table(rows: list[list[str]]) -> str:
+def md_table(rows: list[list[str]], math: MathMode = "unicode") -> str:
+    """`math` other than "unicode" writes the math of the cells as `$…$`, as in the text."""
+
+    def cell(text: str) -> str:
+        if math != "unicode":
+            text = "\n".join(inline_latex(line) for line in text.split("\n"))
+        return _md_cell(text)
+
     width = max(len(r) for r in rows)
     rows = [r + [""] * (width - len(r)) for r in rows]
-    lines = ["| " + " | ".join(_md_cell(c) for c in rows[0]) + " |"]
+    lines = ["| " + " | ".join(cell(c) for c in rows[0]) + " |"]
     lines.append("|" + "|".join(["---"] * width) + "|")
-    lines += ["| " + " | ".join(_md_cell(c) for c in r) + " |" for r in rows[1:]]
+    lines += ["| " + " | ".join(cell(c) for c in r) + " |" for r in rows[1:]]
     return "\n".join(lines)
 
 
@@ -145,7 +152,7 @@ def _md_inline_latex(b: Block) -> str:
         out, at = [], start
         for k in range(start, end + 1):
             if k == end or looks[k] != looks[at]:
-                piece = text[at:k].replace("*", "\\*").replace("$", "\\$")
+                piece = loose_math(text[at:k].replace("*", "\\*").replace("$", "\\$"))
                 out.append(_emphasis(piece, *looks[at]) if at < k else "")
                 at = k
         return "".join(out)
@@ -208,7 +215,7 @@ def block_markdown(
             marker = "-"
         return "  " * (b.level or 0) + f"{marker} {md_inline(b, math)}"
     if t == "table" and b.rows:
-        return md_table(b.rows)
+        return md_table(b.rows, math)
     if t == "formula":
         latex = b.latex or b.text
         if b.marker:
@@ -275,7 +282,114 @@ def to_markdown(
             else:
                 out.append(md)
             prev = b
-    return _unmarked("\n\n".join(out).strip()) + "\n"
+    return _unmarked(question_headings("\n\n".join(out)).strip()) + "\n"
+
+
+_Q_LABEL = re.compile(
+    r"(#{1,6}\s+)?(?:\*\*)?\s*quest\s?[ãa]o\s*(?:\*\*)?\s*(?:n\.?\s*[º°o]?\.?\s*)?(\d{1,3})"
+    r"\s*[.:–-]?\s*(?:\*\*)?\s*(.*)",
+    re.I,
+)
+_Q_BOLD_LABEL = re.compile(
+    r"\*\*\s*quest\s?[ãa]o\s*(?:n\.?\s*[º°o]?\.?\s*)?(\d{1,3})\s*[.:–-]?\s*\*\*\s*(.+)", re.I
+)
+_Q_ALONE = re.compile(r"(?:#{1,6}\s+)?(?:\*\*)?\s*quest\s?[ãa]o\s*(?:\*\*)?\s*", re.I)
+_Q_NUMBER_ALONE = re.compile(r"(?:#{1,6}\s+)?(?:\*\*)?\s*(\d{1,3})\s*(?:\*\*)?\s*")
+_ANY_LABEL = re.compile(
+    r"^(?:#{1,6}\s+)?(?:\*\*)?\s*quest\s?[ãa]o\s*(?:\*\*)?\s*(?:\d|$)", re.I | re.M
+)
+_NUMBER_ALONE = re.compile(r"(?:#{1,6}\s+)?(?:\*\*)?(\d{1,3})(?:\*\*)?\s*")
+
+
+def _numbered_run(paras: list[str]) -> set[int]:
+    """The paragraphs that are only a number and count on through the exam (01, 02, 03…,
+    one of them at most missing at a time, read with the text): the longest such run, if it
+    has 5 or more. A lone number is a page
+    number, a value or a year as easily as a question."""
+    chains: dict[int, list[int]] = {}
+    for i, para in enumerate(paras):
+        m = _NUMBER_ALONE.fullmatch(para.rstrip()) if "\n" not in para else None
+        if m is None:
+            continue
+        v = int(m.group(1))
+        chain = max(chains.get(v - 1, []), chains.get(v - 2, []), key=len) + [i]
+        if len(chain) > len(chains.get(v, [])):
+            chains[v] = chain
+    longest = max(chains.values(), key=len, default=[])
+    return set(longest) if len(longest) >= 5 else set()
+
+
+def _split_labels(lines: list[str]) -> list[str]:
+    """The lines of one paragraph, with each question label taken out as its own heading:
+    "**CIÊNCIAS DA NATUREZA Questões de 91 a 135  \nQUESTÃO 91**" gives the bold title
+    and "## QUESTÃO 91"; "# QUESTÃO 37 Se você é feito de música" the heading and the
+    title of the text."""
+    out: list[str] = []
+    buf: list[str] = []
+    bold = False
+
+    def flush() -> None:
+        text = "\n".join(buf).rstrip()
+        if text.endswith("  "):
+            text = text.rstrip()
+        if text.strip("* \n"):
+            out.append(text)
+        buf.clear()
+
+    for line in lines:
+        m = _Q_BOLD_LABEL.fullmatch(line.rstrip())
+        if m is not None and not bold:
+            flush()
+            out.append(f"## QUESTÃO {m.group(1)}")
+            buf.append(m.group(2))
+            continue
+        m = _Q_LABEL.fullmatch(line.rstrip())
+        if m is None or (m.group(3) and not m.group(1)):
+            buf.append(("**" if bold and not buf else "") + line)
+            bold = False
+            continue
+        if buf and "\n".join(buf).count("**") % 2:
+            buf[-1] = buf[-1].rstrip() + "**"
+            bold = True
+        flush()
+        out.append(f"## QUESTÃO {m.group(2)}")
+        bold ^= line.count("**") % 2 == 1
+        if m.group(3):
+            buf.append(("**" if bold else "") + m.group(3))
+            bold = False
+    if buf and bold:
+        buf[0] = "**" + buf[0]
+    flush()
+    return out
+
+
+def question_headings(md: str) -> str:
+    """Every question opens with one heading, "## QUESTÃO 06": the label is printed as a
+    title, in bold, at the end of a section title or only as the number ("# Questão 6",
+    "**QUESTÃO 06**", "## 06"), and at times the word and the number are read as two
+    blocks ("## QUESTÃO" over "## 06"). A number alone is a question only in exams that
+    never print the word (FUVEST), and only in the run that counts the questions."""
+    paras = md.split("\n\n")
+    numbered = _numbered_run(paras) if _ANY_LABEL.search(md) is None else set()
+    out: list[str] = []
+    k = 0
+    while k < len(paras):
+        lines = paras[k].split("\n")
+        if len(lines) == 1 and _Q_ALONE.fullmatch(lines[0].rstrip()) and k + 1 < len(paras):
+            first, _, rest = paras[k + 1].partition("\n")
+            n = _Q_NUMBER_ALONE.fullmatch(first.rstrip())
+            if n is not None:
+                out.append(f"## QUESTÃO {n.group(1)}")
+                if rest.strip():
+                    out.append(rest)
+                k += 2
+                continue
+        if k in numbered:
+            out.append(f"## QUESTÃO {_NUMBER_ALONE.fullmatch(paras[k].rstrip()).group(1)}")
+        else:
+            out.extend(_split_labels(lines))
+        k += 1
+    return "\n\n".join(out)
 
 
 _OPTION_LETTER = re.compile(r"\s*\(?[A-Ea-e][).]?\s*")
