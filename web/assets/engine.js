@@ -1076,6 +1076,7 @@ function logicalRows(spans, ys, xs) {
   }
   return [...new Set(cluster(edges, 2))];
 }
+const QUESTION_CELL = /^quest\s?[ãa]o\s*\d{1,3}$/i;
 function detectRuledTables(spans, g) {
   const tables = [];
   const used = new Set();
@@ -1088,6 +1089,7 @@ function detectRuledTables(spans, g) {
         y0 - 2 <= (spans[i].y0 + spans[i].y1) / 2 && (spans[i].y0 + spans[i].y1) / 2 <= y1 + 2);
     if (!idx.length) continue;
     const ins = idx.map((i) => spans[i]);
+    if (ins.some((s) => QUESTION_CELL.test(s.text.trim()))) continue;
     if (!realV) xs = projectionColumns(ins, x0, x1);
     if (!realV) ys = logicalRows(ins, ys, xs);
     const block = tableBlock(bbox, gridRows(ins.flatMap(wordsOf), xs, ys));
@@ -1218,11 +1220,21 @@ function barCharts(fills) {
       const widths = group.map(thick), lengths = group.map(length);
       if (Math.max(...widths) > Math.min(...widths) * 1.6 || Math.max(...lengths) < Math.min(...lengths) * 1.3) continue;
       if (group.some((b) => length(b) < thick(b) * 0.2) && Math.max(...lengths) < 20) continue;
+      if (widestGap(group, axis) > Math.max(4 * Math.max(...widths), 30)) continue;
       out.push([Math.min(...group.map((b) => b[0])), Math.min(...group.map((b) => b[1])),
         Math.max(...group.map((b) => b[2])), Math.max(...group.map((b) => b[3]))]);
     }
   }
   return out;
+}
+function widestGap(boxes, axis) {
+  const spans = boxes.map((b) => [b[axis], b[axis + 2]]).sort((p, q) => p[0] - q[0] || p[1] - q[1]);
+  let gap = 0, end = spans[0][1];
+  for (const [a, b] of spans.slice(1)) {
+    gap = Math.max(gap, a - end);
+    end = Math.max(end, b);
+  }
+  return gap;
 }
 function arrowDiagrams(g, pageArea) {
   const out = [];
@@ -1252,6 +1264,18 @@ function axisPlots(g) {
   }
   return out;
 }
+// Boxes that do not cover one another: shapes stacked on one spot are one shape.
+function apart(boxes) {
+  const kept = [];
+  for (const b of boxes) {
+    const covered = kept.some((k) => {
+      const w = Math.min(b[2], k[2]) - Math.max(b[0], k[0]), h = Math.min(b[3], k[3]) - Math.max(b[1], k[1]);
+      return w > 0 && w * h > Math.min(area(b), area(k)) * 0.3;
+    });
+    if (!covered) kept.push(b);
+  }
+  return kept;
+}
 function nodeDiagrams(g, pageArea) {
   const H = mergeRules(g.hrules), V = mergeRules(g.vrules);
   if (V.length > 400 || H.length > 400) return [];
@@ -1277,6 +1301,9 @@ function nodeDiagrams(g, pageArea) {
       }
     }
   }
+  const apartNodes = apart(nodes);
+  nodes.length = 0;
+  nodes.push(...apartNodes);
   if (nodes.length < 3) return [];
   const links = [];
   H.forEach(([y, x0, x1], k) => { if (!sides.has(`h${k}`) && x1 - x0 >= 4) links.push([x0, y, x1, y]); });
@@ -1348,7 +1375,8 @@ function frameSide(r, box, rules) {
 }
 
 function chartRegions(g, width, height, spans = []) {
-  let boxes = clusterBoxes(g.ink, 6).filter((b) => area(b) > width * height * 0.01);
+  const ink = g.ink.filter((b) => area(b) < width * height * 0.8);
+  let boxes = clusterBoxes(ink, 6).filter((b) => area(b) > width * height * 0.01);
   boxes.push(...barCharts(g.fills || []), ...arrowDiagrams(g, width * height), ...axisPlots(g));
   boxes.push(...nodeDiagrams(g, width * height), ...joinedDrawings(g, width, height));
   const frames = plotFrames(g, spans);
@@ -1404,7 +1432,7 @@ function labelOf(s, box, body) {
   const t = s.text.trim();
   const rowName = s.bold && /^[IVX]{1,4}$/.test(t) && s.x1 <= box[0] + 2 && box[0] - s.x1 < 8;
   const value = AXIS_TEXT.test(t);
-  if (!t || (s.bold && !rowName) || s.size > body * (rowName ? 1.5 : value ? 1.35 : 1.05)) return false;
+  if (!t || (s.bold && !rowName) || s.size > body * (rowName ? 1.5 : value ? 1.45 : 1.05)) return false;
   if (CAPTION.test(t) || listStart(t)) return false;
   if (t.endsWith(".") && !/^[\d.,]+$/.test(t.slice(0, -1))) return false;
   const m = Math.max(s.size * 3.5, 18);
@@ -1774,11 +1802,11 @@ function letteredOptions(lines) {
   });
   return found;
 }
-function linesToBlocks(lines) {
+function linesToBlocks(lines, pageEdges = null) {
   const blocks = [];
   let group = [];
   let kind = "paragraph";
-  const edges = lines.length > 1 ? rightEdges(lines) : new Map();
+  const edges = pageEdges || (lines.length > 1 ? rightEdges(lines) : new Map());
   const options = lines.length >= 3 ? letteredOptions(lines) : new Map();
   const flush = () => {
     if (!group.length) return;
@@ -2060,8 +2088,11 @@ function readGlyphs(page, viewport, ops, tex = false) {
   return { chars: withoutParagraphMarks(chars), rotated, fonts };
 }
 
+// White text on white paper is dropped; kept on a coloured cell, an image or a thick coloured
+// stroke drawn as a band behind it (the label banners of UNESP). Python looks at the rendered
+// page instead (layout._visible).
 function visibleOnly(list, g) {
-  const under = [...g.fills, ...g.images];
+  const under = [...g.fills, ...g.images, ...(g.bands || [])];
   return list.filter((c) => !c.white || under.some((b) => b[0] <= (c.x0 + c.x1) / 2 && (c.x0 + c.x1) / 2 <= b[2] && b[1] <= (c.y0 + c.y1) / 2 && (c.y0 + c.y1) / 2 <= b[3]));
 }
 
@@ -2133,7 +2164,7 @@ function withoutParagraphMarks(chars) {
 }
 
 async function readGraphics(page, viewport, width, height, ops) {
-  const g = { hrules: [], vrules: [], ink: [], images: [], fills: [] };
+  const g = { hrules: [], vrules: [], ink: [], images: [], fills: [], bands: [] };
   ops = ops || (await page.getOperatorList());
   const O = pdfjsLib.OPS;
   const pageArea = width * height;
@@ -2174,6 +2205,10 @@ async function readGraphics(page, viewport, width, height, ops) {
     }
     if (fill && !stroke && path.white) return;
     if (fill && !path.white) g.fills.push(path.box);
+    if (stroke && !strokeWhite && lineWidth > RULE_MAX) {
+      const half = lineWidth / 2, [a, b, c, d] = path.box;
+      g.bands.push([a - half, b - half, c + half, d + half]);
+    }
     const { box, segs, curves, rects } = path;
     if (box[2] < -5 || box[3] < -5 || box[0] > width + 5 || box[1] > height + 5) return;
     const w = box[2] - box[0], h = box[3] - box[1];
@@ -2195,6 +2230,7 @@ async function readGraphics(page, viewport, width, height, ops) {
   };
 
   let fillColor = [0, 0, 0];
+  let strokeWhite = false;
   for (let i = 0; i < ops.fnArray.length; i++) {
     const fn = ops.fnArray[i], args = ops.argsArray[i];
     switch (fn) {
@@ -2211,6 +2247,14 @@ async function readGraphics(page, viewport, width, height, ops) {
         break;
       }
       case O.setFillGray: fillColor = [args[0] * 255, args[0] * 255, args[0] * 255]; break;
+      case O.setStrokeRGBColor: {
+        const c = args[0];
+        const rgb = typeof c === "string" ? [1, 3, 5].map((k) => parseInt(c.slice(k, k + 2), 16)) : [...args];
+        strokeWhite = Math.min(...rgb) >= 250;
+        break;
+      }
+      case O.setStrokeGray: strokeWhite = args[0] * 255 >= 250; break;
+      case O.setStrokeColorN: strokeWhite = false; break;
       case O.constructPath: {
         const [pathOps, coords] = args;
         let k = 0, cx = 0, cy = 0;
@@ -2297,6 +2341,9 @@ async function analyzePage(pdf, number, opts) {
   if (opts.tables) [tables, spans] = detectRuledTables(spans, withoutRulesIn(g, charts));
   let figures;
   [figures, spans] = detectFigures(g, [...spans, ...rotSpans], tables, width, height, charts, body);
+  let lone;
+  [lone, spans] = loneQuestionLabels(spans, body);
+  labels.push(...lone);
 
   const atoms = spans.map((s) => atom("span", s.x0, s.y0, s.x1, s.y1, { span: s }));
   for (const b of [...tables, ...figures]) atoms.push(atom(b.type, ...b.bbox, { block: b }));
@@ -2306,7 +2353,12 @@ async function analyzePage(pdf, number, opts) {
 
   const blocks = [];
   let pendingLines = [];
-  const flushLines = () => { blocks.push(...linesToBlocks(pendingLines)); pendingLines = []; };
+  const bandLines = bands.map((band) => {
+    const inBand = band.filter((a) => a.span).map((a) => a.span);
+    return inBand.length ? new Line(inBand) : null;
+  });
+  const edges = rightEdges(bandLines.filter(Boolean));
+  const flushLines = () => { blocks.push(...linesToBlocks(pendingLines, edges)); pendingLines = []; };
   for (let i = 0; i < bands.length; ) {
     const band = bands[i];
     if (band.length === 1 && band[0].kind !== "span") { flushLines(); blocks.push(band[0].block); i++; continue; }
@@ -2314,9 +2366,8 @@ async function analyzePage(pdf, number, opts) {
       const [table, j] = unruledTable(bands, i, body);
       if (table) { flushLines(); blocks.push(...(optionGrid(table) || [table])); i = j; continue; }
     }
-    const inBand = band.filter((a) => a.span).map((a) => a.span);
     for (const a of band) if (a.kind !== "span") { flushLines(); blocks.push(a.block); }
-    if (inBand.length) pendingLines.push(new Line(inBand));
+    if (bandLines[i]) pendingLines.push(bandLines[i]);
     i++;
   }
   flushLines();
@@ -2700,6 +2751,22 @@ function marginQuestionLabels(spans, body, width) {
     const label = newBlock("heading", [x0, word.y0, x1, word.y1], { text: `QUESTÃO ${number.text.trim()}`, level: 2 });
     const right = beside.length ? Math.max(...beside.map((t) => t.x1)) : x1;
     labels.push(atom("heading", x0, word.y0, right, word.y1, { block: label }));
+  }
+  return [labels, spans.filter((s) => !taken.has(s))];
+}
+
+// "Questão 07" in bold on a line of its own, over the question (ENEM 2019): a heading,
+// spanning the line below for the reading order (see layout._lone_question_labels).
+function loneQuestionLabels(spans, body) {
+  const labels = [], taken = new Set();
+  for (const s of spans) {
+    if (!/^quest\s?[ãa]o\s*\d{1,3}$/i.test(s.text.trim()) || !(s.bold || s.size > body * 1.1)) continue;
+    if (spans.some((t) => t !== s && t.y0 < s.y1 && t.y1 > s.y0 && boxGap(t, [s.x0, s.y0, s.x1, s.y1]) < body * 2)) continue;
+    const below = spans.filter((t) => t.y0 - s.y1 >= 0 && t.y0 - s.y1 < body * 1.5 && t.x0 < s.x1 && t.x1 > s.x0);
+    const right = Math.max(s.x1, ...below.map((t) => t.x1));
+    const label = newBlock("heading", [s.x0, s.y0, s.x1, s.y1], { text: s.text.trim(), level: 2 });
+    labels.push(atom("heading", s.x0, s.y0, right, s.y1, { block: label }));
+    taken.add(s);
   }
   return [labels, spans.filter((s) => !taken.has(s))];
 }

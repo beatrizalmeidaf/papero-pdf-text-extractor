@@ -1950,6 +1950,21 @@ def _axis_plots(g: Graphics) -> list[list[float]]:
     return out
 
 
+def _apart(boxes: list) -> list:
+    """Boxes that do not cover one another: shapes stacked on the same spot (the strokes of
+    one ornament) are one shape."""
+    kept: list = []
+    for b in boxes:
+        if not any(
+            (min(b[2], k[2]) - max(b[0], k[0])) * (min(b[3], k[3]) - max(b[1], k[1]))
+            > min(_area(b), _area(k)) * 0.3
+            and min(b[2], k[2]) > max(b[0], k[0])
+            for k in kept
+        ):
+            kept.append(b)
+    return kept
+
+
 def _node_diagrams(g: Graphics, page_area: float) -> list[list[float]]:
     """Small circles and squares joined by lines: a pedigree chart, a family tree, a graph of
     nodes. Each piece is tiny and nothing else marks it as a figure, so the whole is found by
@@ -1985,6 +2000,7 @@ def _node_diagrams(g: Graphics, page_area: float) -> list[list[float]]:
                 if len(tops) >= 2:
                     nodes.append((xa, ya0, xb, ya1))
                     sides.update({("v", a), ("v", b), *(("h", k) for k in tops)})
+    nodes = _apart(nodes)
     if len(nodes) < 3:
         return []
     links = [
@@ -2306,6 +2322,9 @@ def _logical_rows(spans: list[Span], ys: list[float], xs: list[float]) -> list[f
     return sorted(set(_cluster(edges, 2)))
 
 
+_QUESTION_CELL = re.compile(r"quest\s?[ãa]o\s*\d{1,3}", re.I)
+
+
 def detect_ruled_tables(spans: list[Span], g: Graphics) -> tuple[list[Block], list[Span]]:
     tables: list[Block] = []
     used: set[int] = set()
@@ -2320,6 +2339,8 @@ def detect_ruled_tables(spans: list[Span], g: Graphics) -> tuple[list[Block], li
         if not inside:
             continue
         ins = [spans[i] for i in inside]
+        if any(_QUESTION_CELL.fullmatch(s.text.strip()) for s in ins):
+            continue
         if not real_v:
             xs = _projection_columns(ins, x0, x1)
         if not real_v:
@@ -2501,9 +2522,20 @@ def _bar_charts(fills) -> list[list[float]]:
                 continue
             if any(length(b) < thick(b) * 0.2 for b in group) and max(lengths) < 20:
                 continue
+            if _widest_gap(group, axis) > max(4 * max(widths), 30):
+                continue
             out.append([min(b[0] for b in group), min(b[1] for b in group),
                         max(b[2] for b in group), max(b[3] for b in group)])  # fmt: skip
     return out
+
+
+def _widest_gap(boxes, axis: int) -> float:
+    """The widest empty stretch between boxes, along x (0) or y (1)."""
+    spans = sorted((b[axis], b[axis + 2]) for b in boxes)
+    gap, end = 0.0, spans[0][1]
+    for a, b in spans[1:]:
+        gap, end = max(gap, a - end), max(end, b)
+    return gap
 
 
 def _arrow_diagrams(g: Graphics, page_area: float) -> list[list[float]]:
@@ -2644,8 +2676,10 @@ def _joined_drawings(g: Graphics, width: float, height: float) -> list[list[floa
 
 def chart_regions(g: Graphics, width: float, height: float, spans=()) -> list[list[float]]:
     """Vector charts: clusters of non-rule ink (data curves, bars, markers) and plot frames
-    full of marks, grown to take in the rules drawn around them (axes, ticks, legend)."""
-    boxes = [list(b) for b in _cluster_boxes(g.ink, 6) if _area(b) > width * height * 0.01]
+    full of marks, grown to take in the rules drawn around them (axes, ticks, legend). Ink
+    over the whole page is its background or its frame, not a drawing."""
+    ink = [b for b in g.ink if _area(b) < width * height * 0.8]
+    boxes = [list(b) for b in _cluster_boxes(ink, 6) if _area(b) > width * height * 0.01]
     boxes += _bar_charts(g.fills) + _arrow_diagrams(g, width * height) + _axis_plots(g)
     boxes += _node_diagrams(g, width * height) + _joined_drawings(g, width, height)
     frames = _plot_frames(g, spans)
@@ -2725,7 +2759,7 @@ def _label_of(s: Span, box: list[float], body: float) -> bool:
         s.bold and re.fullmatch(r"[IVX]{1,4}", t) and (s.x1 <= box[0] + 2 and box[0] - s.x1 < 8)
     )
     value = _AXIS_TEXT.fullmatch(t) is not None
-    big = 1.5 if row_name else 1.35 if value else 1.05
+    big = 1.5 if row_name else 1.45 if value else 1.05
     if not t or (s.bold and not row_name) or s.size > body * big:
         return False
     if _CAPTION.match(t) or _is_list_start(t):
@@ -3457,11 +3491,16 @@ def _fonts_used(group: list[Line]) -> list[tuple[FontInfo, int]]:
     return [(f, n) for f, n in counts.values()]
 
 
-def lines_to_blocks(lines: list[Line], body: float) -> list[Block]:
+def lines_to_blocks(
+    lines: list[Line], body: float, edges: dict[int, float] | None = None
+) -> list[Block]:
+    """`edges`: the right edges of the page's lines (`_right_edges`), when the lines are a
+    part of a column cut by a figure or a heading: the column's other lines count too."""
     blocks: list[Block] = []
     group: list[Line] = []
     kind = "paragraph"
-    edges = _right_edges(lines) if len(lines) > 1 else {}
+    if edges is None:
+        edges = _right_edges(lines) if len(lines) > 1 else {}
     options = _lettered_options(lines) if len(lines) >= 3 else {}
 
     def flush():
@@ -3635,6 +3674,8 @@ def analyze_page(pdf: pdfium.PdfDocument, index: int, opts: LayoutOptions) -> Pa
         if opts.detect_tables:
             tables, spans = detect_ruled_tables(spans, without_rules_in(g, charts))
         figures, spans = detect_figures(g, spans + rot_spans, tables, width, height, charts, body)
+        lone, spans = _lone_question_labels(spans, body)
+        labels += lone
 
         atoms = [Atom("span", s.x0, s.y0, s.x1, s.y1, span=s) for s in spans]
         atoms += [Atom(b.type, *b.bbox, block=b) for b in tables + figures]
@@ -3646,11 +3687,16 @@ def analyze_page(pdf: pdfium.PdfDocument, index: int, opts: LayoutOptions) -> Pa
 
         blocks: list[Block] = []
         pending: list[Line] = []
+        band_lines = [
+            Line(spans_in) if (spans_in := [a.span for a in band if a.span]) else None
+            for band in bands
+        ]
+        edges = _right_edges([ln for ln in band_lines if ln])
         i = 0
         while i < len(bands):
             band = bands[i]
             if len(band) == 1 and band[0].kind != "span":
-                blocks += lines_to_blocks(pending, body)
+                blocks += lines_to_blocks(pending, body, edges)
                 pending = []
                 blocks.append(band[0].block)
                 i += 1
@@ -3658,21 +3704,20 @@ def analyze_page(pdf: pdfium.PdfDocument, index: int, opts: LayoutOptions) -> Pa
             if opts.detect_tables and len(band) >= 2:
                 table, j = unruled_table(bands, i, body)
                 if table is not None:
-                    blocks += lines_to_blocks(pending, body)
+                    blocks += lines_to_blocks(pending, body, edges)
                     pending = []
                     blocks += _option_grid(table) or [table]
                     i = j
                     continue
-            spans_in = [a.span for a in band if a.span]
             for a in band:
                 if a.kind != "span":
-                    blocks += lines_to_blocks(pending, body)
+                    blocks += lines_to_blocks(pending, body, edges)
                     pending = []
                     blocks.append(a.block)
-            if spans_in:
-                pending.append(Line(spans_in))
+            if band_lines[i]:
+                pending.append(band_lines[i])
             i += 1
-        blocks += lines_to_blocks(pending, body)
+        blocks += lines_to_blocks(pending, body, edges)
         _letters_before_figures(blocks)
         _option_formulas(blocks)
         if not opts.detect_formulas:
@@ -4012,6 +4057,35 @@ def _margin_question_labels(
         )
         right = max((t.x1 for t in beside), default=x1)
         labels.append(Atom("heading", x0, word.y0, right, word.y1, block=label))
+    return labels, [s for s in spans if id(s) not in taken]
+
+
+_LONE_LABEL = re.compile(r"quest\s?[ãa]o\s*\d{1,3}", re.I)
+
+
+def _lone_question_labels(spans: list[Span], body: float) -> tuple[list[Atom], list[Span]]:
+    """ "Questão 07" set in bold on a line of its own, over the first line of the question
+    (ENEM 2019): a heading. Read as one block with the text below, the label was lost in
+    it ("Questão 07 Um amor desse"). For the reading order it spans the line below, or the
+    narrow label would be read between the lines of the column beside it."""
+    labels: list[Atom] = []
+    taken: set[int] = set()
+    for s in spans:
+        if not _LONE_LABEL.fullmatch(s.text.strip()) or not (s.bold or s.size > body * 1.1):
+            continue
+        if any(
+            t is not s
+            and t.y0 < s.y1
+            and t.y1 > s.y0
+            and _box_gap(t, (s.x0, s.y0, s.x1, s.y1)) < body * 2
+            for t in spans
+        ):
+            continue
+        below = [t for t in spans if 0 <= t.y0 - s.y1 < body * 1.5 and t.x0 < s.x1 and t.x1 > s.x0]
+        right = max([s.x1] + [t.x1 for t in below])
+        label = Block("heading", (s.x0, s.y0, s.x1, s.y1), text=s.text.strip(), level=2)
+        labels.append(Atom("heading", s.x0, s.y0, right, s.y1, block=label))
+        taken.add(id(s))
     return labels, [s for s in spans if id(s) not in taken]
 
 

@@ -135,3 +135,72 @@ def test_mathtype_vector_arrow_goes_onto_its_letter():
     assert inline_latex("da Terra, F⃗_(Terra), e da Lua") == (
         "da Terra, $\\overrightarrow{F}_{Terra}$, e da Lua"
     )
+
+
+def enem2019_pdf(path):
+    """ENEM 2019 (p. 5): "Questão 07" in bold, a size above the text, on a line of its own
+    at the top of the right column; the song starts indented on the line below."""
+    pdf, F = _pdf()
+    pdf.add_page()
+    pdf.set_font(F, size=10)
+    for k in range(14):
+        pdf.text(10, 31 + k * 4.8, f"Linha {k + 1} da coluna da esquerda, que segue.")
+    pdf.set_font(F, "B", size=12)
+    pdf.text(102, 31, "Questão 07")
+    pdf.set_font(F, size=10)
+    for k, line in enumerate(("Um amor desse", "Era 24 horas lado a lado", "Coração batia")):
+        pdf.text(108, 38.8 + k * 4.8, line)
+    pdf.output(str(path))
+    return path
+
+
+def test_a_label_alone_on_its_line_opens_its_question(tmp_path):
+    md = extract(enem2019_pdf(tmp_path / "enem.pdf")).to_markdown()
+    assert "## QUESTÃO 07" in md
+    assert md.index("Linha 12") < md.index("## QUESTÃO 07") < md.index("Um amor desse")
+    assert "Questão 07 Um amor" not in md
+
+
+def test_bars_of_a_chart_stand_close_together():
+    from papero_extract.layout import _bar_charts
+
+    chart = [[100, 200 - h, 110, 200] for h in (20, 35, 50)]
+    chart = [[x0 + 15 * k, y0, x1 + 15 * k, y1] for k, (x0, y0, x1, y1) in enumerate(chart)]
+    assert _bar_charts(chart) == [[100, 150, 140, 200]]
+    banners = [[30, y, 30 + w, y + 2.5] for y, w in ((240, 13), (400, 9), (590, 6))]
+    assert _bar_charts(banners) == []
+
+
+def test_question_labels_inside_a_ruled_box_are_not_a_table():
+    from papero_extract.layout import _QUESTION_CELL
+
+    assert _QUESTION_CELL.fullmatch("QUESTÃO 6")
+    assert _QUESTION_CELL.fullmatch("Questão 12")
+    assert not _QUESTION_CELL.fullmatch("Questão")
+
+
+def _line(text, x, y, size, font=0):
+    chars = [
+        Char(c, x + k * size * 0.5, y, x + (k + 1) * size * 0.5, y + size, font)
+        for k, c in enumerate(text)
+    ]
+    for a, b in zip(text, chars, strict=True):
+        b.space = a == " "
+    return chars
+
+
+def test_a_bold_label_alone_on_its_line_is_a_heading_spanning_the_line_below():
+    from papero_extract.layout import FontInfo, Span, _lone_question_labels
+
+    fonts = [
+        FontInfo("Arial", False, False, False, False, False),
+        FontInfo("Arial-Bold", True, False, False, False, False),
+    ]
+    left = Span(_line("Linha da coluna da esquerda", 30, 76, 13.5), fonts)
+    label = Span(_line("Questão 07", 289, 76, 16, font=1), fonts)
+    first = Span(_line("Um amor desse feito de versos", 306, 99, 13.5), fonts)
+    beside = Span(_line("Questão 08", 120, 140, 16, font=1), fonts)
+    prose = Span(_line("texto na mesma linha", 30, 140, 13.5), fonts)
+    labels, rest = _lone_question_labels([left, label, first, beside, prose], 13.5)
+    assert [a.block.text for a in labels] == ["Questão 07"]
+    assert labels[0].x1 == first.x1 and label not in rest and beside in rest
