@@ -5,7 +5,7 @@ Run with:  uvicorn papero_extract.api:app  (or `papero-extract serve`)
 Latency plan for one request:
   * Tika is called from long-lived threads of this process (keep-alive connections);
   * at the same time, PDFium layout runs in the worker processes, pages split across
-    them for long documents;
+    them for long documents; page JPEGs (`page_images`) are drawn there too, alongside;
   * identical requests are answered from an in-memory LRU cache (content hash).
 """
 
@@ -216,17 +216,17 @@ def web_dir() -> Path | None:
     return None
 
 
-def _page_jpegs(data: bytes, password: str | None, numbers: list[int], dpi: int):
-    """Each extracted page drawn whole, as JPEG at `dpi`: `pages/page-N.jpg` in the zip."""
-    import pypdfium2 as pdfium
-
-    pdf = pdfium.PdfDocument(data, password=password)
+def worker_page_jpegs(path: str, password: str | None, numbers: list[int], dpi: int):
+    """Pages drawn whole, as JPEG at `dpi`: `pages/page-N.jpg` in the zip."""
+    pdf = _open_pdf(Path(path).read_bytes(), password)
     try:
+        out = []
         for n in numbers:
             image = pdf[n - 1].render(scale=dpi / 72).to_pil().convert("RGB")
-            out = io.BytesIO()
-            image.save(out, "JPEG", quality=90)
-            yield n, out.getvalue()
+            buf = io.BytesIO()
+            image.save(buf, "JPEG", quality=90)
+            out.append((n, buf.getvalue()))
+        return out
     finally:
         pdf.close()
 
@@ -255,9 +255,9 @@ def _zip_bundle(
             z.writestr(f"{stem}-tabelas.csv", tables_csv(doc))
         for block in doc.blocks():
             if block.image is not None:
-                z.writestr(f"images/{block.image.name}", block.image.data)
+                z.writestr(f"images/{block.image.name}", block.image.data, zipfile.ZIP_STORED)
         for n, jpeg in pages:
-            z.writestr(f"pages/page-{n}.jpg", jpeg)
+            z.writestr(f"pages/page-{n}.jpg", jpeg, zipfile.ZIP_STORED)
     return buf.getvalue()
 
 
@@ -518,7 +518,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 headers,
             )
 
-        doc = await _structured(path, data, password, p)
+        page_dpi = p["page_images"] if p["format"] == "zip" else 0
+        doc, pages = await _structured(path, data, password, p, page_dpi)
         headers = _timing_headers(doc.elapsed_ms, doc.page_count, doc.timings)
         fmt = p["format"]
         if fmt == "json":
@@ -544,26 +545,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if fmt == "csv":
             headers["Content-Disposition"] = f'attachment; filename="{stem}-tabelas.csv"'
             return tables_csv(doc).encode("utf-8-sig"), MEDIA[fmt], headers
-        pages = []
-        if p["page_images"] and is_pdf(data):
-            numbers = [page.number for page in doc.pages]
-            pages = await run_in_threadpool(
-                lambda: list(_page_jpegs(data, password, numbers, p["page_images"]))
-            )
         body = await run_in_threadpool(
             _zip_bundle, doc, stem, p["math"], p["figure_text"], p["page_breaks"], pages
         )
         headers["Content-Disposition"] = f'attachment; filename="{stem}.zip"'
         return body, MEDIA["zip"], headers
 
-    async def _structured(path: str, data: bytes, password: str | None, p: dict):
+    async def _structured(path: str, data: bytes, password: str | None, p: dict, page_dpi: int = 0):
         started = time.perf_counter()
         if not is_pdf(data):
-            return await run_in_threadpool(
+            doc = await run_in_threadpool(
                 partial(
                     extract, data, pages=p["pages"], password=password, max_pages=settings.max_pages
                 )
             )
+            return doc, []
         loop = asyncio.get_running_loop()
         tika_on = state["tika"] != "unavailable"
         tika_future = None
@@ -591,9 +587,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             n = settings.workers if len(indices) >= settings.parallel_threshold else 1
             size = math.ceil(len(indices) / n)
             chunks = [indices[k : k + size] for k in range(0, len(indices), size)]
+            drawn = []
+            if page_dpi:
+                per = math.ceil(len(indices) / settings.workers)
+                drawn = [
+                    pool.run(worker_page_jpegs, path, password, [i + 1 for i in c], page_dpi)
+                    for c in (indices[k : k + per] for k in range(0, len(indices), per))
+                ]
             parts = await asyncio.gather(
-                *(pool.run(analyze_pages, path, password, c, opts) for c in chunks)
+                *(pool.run(analyze_pages, path, password, c, opts) for c in chunks), *drawn
             )
+            pages = [page for part in parts[len(chunks) :] for page in part]
+            parts = parts[: len(chunks)]
         except BaseException:
             if tika_future is not None:
                 tika_future.cancel()
@@ -609,7 +614,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 warnings.append(f"tika_unavailable: {exc}")
         else:
             warnings.append("tika_unavailable: servidor Tika fora do ar")
-        return await loop.run_in_executor(
+        doc = await loop.run_in_executor(
             None,
             partial(
                 assemble, results, tdoc, page_count=page_count, data=data, password=password,
@@ -617,6 +622,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 timings=timings, warnings=warnings, started=started,
             ),
         )  # fmt: skip
+        return doc, pages
 
     web = web_dir() if settings.enable_ui else None
     if web is not None:
