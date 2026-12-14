@@ -490,6 +490,20 @@ class Span {
 
 // The arrow of a vector, a glyph of its own over its letter on the line above: onto the
 // letter ("F⃗"), or out when no letter is under it (see layout._vector_arrows).
+// "REDAÇÃO" in an ENEM 2025 heading: the "Ã" has a box smaller than its neighbours', inside
+// theirs; it takes theirs (see layout._accented_capitals).
+const ACCENTED_CAPITAL = new Set("ÀÁÂÃÄÇÈÉÊËÌÍÎÏÑÒÓÔÕÖÙÚÛÜ");
+function accentedCapitals(chars) {
+  for (let k = 1; k < chars.length - 1; k++) {
+    const a = chars[k - 1], c = chars[k], b = chars[k + 1];
+    const upper = (x) => x.c.length === 1 && x.c !== x.c.toLowerCase();
+    if (!ACCENTED_CAPITAL.has(c.c.toUpperCase()) || !upper(a) || !upper(b)) continue;
+    if (c.space || b.space || c.newline || b.newline) continue;
+    if (Math.abs(a.y0 - b.y0) > 0.5 || Math.abs(a.y1 - b.y1) > 0.5) continue;
+    c.c = c.c.toUpperCase();
+    if (c.y1 - c.y0 < (a.y1 - a.y0) * 0.85 && a.y0 - 0.5 <= c.y0 && c.y1 <= a.y1 + 0.5) { c.y0 = a.y0; c.y1 = a.y1; }
+  }
+}
 function vectorArrows(chars) {
   const arrows = chars.filter((c) => c.c === VECTOR_ARROW);
   if (!arrows.length) return chars;
@@ -1531,6 +1545,14 @@ function splitAtLetters(box, ins, letters, g) {
   return parts;
 }
 
+// A band drawn behind one line of running text ("Texto para as Questões de 06 a 10."):
+// words to read, not labels of a drawing (see layout._banner).
+function banner(box, ins, body) {
+  if (!ins.length || box[3] - box[1] > body * 3.2) return false;
+  if (Math.max(...ins.map((s) => s.y0)) >= Math.min(...ins.map((s) => s.y1))) return false;
+  const row = [...ins].sort((a, b) => a.x0 - b.x0);
+  return row.every((s, k) => k === 0 || s.x0 - row[k - 1].x1 < body * 1.5);
+}
 function detectFigures(g, spans, tables, width, height, charts, body = 10) {
   const raster = g.images.map((b) => [...b]);
   charts = charts || chartRegions(g, width, height);
@@ -1546,7 +1568,7 @@ function detectFigures(g, spans, tables, width, height, charts, body = 10) {
     const words = sum(ins.map((s) => (s.text.match(/[^\P{L}]{3,}/gu) || []).length));
     const textArea = sum(ins.map((s) => s.width * s.height));
     const running = sum(ins.filter((s) => s.width >= (box[2] - box[0]) * 0.6).map((s) => (s.text.match(/[^\P{L}]{3,}/gu) || []).length));
-    const prose = (words > 40 && running > 25) || textArea > area(box) * 0.35;
+    const prose = (words > 40 && running > 25) || textArea > area(box) * 0.35 || (words >= 3 && banner(box, ins, body));
     const fullPage = area(box) > width * height * 0.85;
     const letters = sideLetters(box, remaining);
     if (prose && !fullPage) {
@@ -2321,6 +2343,7 @@ async function analyzePage(pdf, number, opts) {
   }
   chars = await readUnmapped(page, readable(chars, width, height));
   chars = vectorArrows(chars);
+  accentedCapitals(chars);
   chars = visibleOnly(chars, g);
   rotated = visibleOnly(readable(rotated, width, height), g);
   chars = typesetMath(chars, g);
@@ -3272,6 +3295,7 @@ export async function pageGlyphs(pdf, number) {
   if (!chars.length && !rotated.length) ({ chars, rotated, fonts } = await readChars(page, viewport, await page.getTextContent()));
   chars = await readUnmapped(page, readable(chars, width, height));
   chars = vectorArrows(chars);
+  accentedCapitals(chars);
   chars = typesetMath(visibleOnly(chars, g), g);
   rotated = visibleOnly(readable(rotated, width, height), g);
   return { chars, rotated, fonts, width, height, graphics: g };

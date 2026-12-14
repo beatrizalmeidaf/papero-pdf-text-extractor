@@ -1358,6 +1358,28 @@ def read_graphics(page: pdfium.PdfPage, crop, width: float, height: float) -> Gr
     return g
 
 
+_ACCENTED_CAPITAL = frozenset("ÀÁÂÃÄÇÈÉÊËÌÍÎÏÑÒÓÔÕÖÙÚÛÜ")
+
+
+def _accented_capitals(chars: list[Char]) -> None:
+    """ "REDAÇÃO" in a heading of the ENEM 2025: the "Ã" comes with a box smaller than its
+    neighbours', inside theirs, and was read as a superscript ("REDAÇ^ÃO"). An accented
+    capital between two capitals set on one line box takes their box (and its capital
+    form: the browser engine reads that glyph as "ã")."""
+    for k in range(1, len(chars) - 1):
+        a, c, b = chars[k - 1], chars[k], chars[k + 1]
+        if c.c.upper() not in _ACCENTED_CAPITAL or not (a.c.isupper() and b.c.isupper()):
+            continue
+        if c.space or b.space or c.newline or b.newline:
+            continue
+        if abs(a.y0 - b.y0) > 0.5 or abs(a.y1 - b.y1) > 0.5:
+            continue
+        c.c = c.c.upper()
+        if c.size < a.size * 0.85 and a.y0 - 0.5 <= c.y0 and c.y1 <= a.y1 + 0.5:
+            c.y0, c.y1 = a.y0, a.y1
+            c.size, c.cy = c.y1 - c.y0, (c.y0 + c.y1) / 2
+
+
 def _vector_arrows(chars: list[Char]) -> list[Char]:
     """The arrow of a vector is a glyph of its own set over its letter, on the line above:
     it goes onto the letter ("F⃗", written \\overrightarrow{F}), or out, when no letter is
@@ -2872,7 +2894,11 @@ def detect_figures(
             len(_PROSE_WORD.findall(s.text)) for s in inside if s.width >= (box[2] - box[0]) * 0.6
         )
         text_area = sum(s.width * s.height for s in inside)
-        prose = (words > 40 and running > 25) or text_area > _area(box) * 0.35
+        prose = (
+            (words > 40 and running > 25)
+            or text_area > _area(box) * 0.35
+            or (words >= 3 and _banner(box, inside, body))
+        )
         full_page = _area(box) > width * height * 0.85
         letters = _side_letters(box, remaining)
         if prose and not full_page:
@@ -2919,6 +2945,17 @@ def detect_figures(
         ids = {id(s) for s in inside}
         remaining = [s for s in remaining if id(s) not in ids]
     return figures, remaining
+
+
+def _banner(box, inside: list[Span], body: float) -> bool:
+    """A band drawn behind one line of running text ("Texto para as Questões de 06 a 10."):
+    the line is words to read, not labels of a drawing."""
+    if not inside or box[3] - box[1] > body * 3.2:
+        return False
+    if max(s.y0 for s in inside) >= min(s.y1 for s in inside):
+        return False
+    row = sorted(inside, key=lambda s: s.x0)
+    return all(b.x0 - a.x1 < body * 1.5 for a, b in zip(row, row[1:], strict=False))
 
 
 def _drawings_beside_prose(g: Graphics, box, spans) -> list[list[float]]:
@@ -3656,6 +3693,7 @@ def analyze_page(pdf: pdfium.PdfDocument, index: int, opts: LayoutOptions) -> Pa
         chars = _readable(chars, fonts, width, height)
         rotated = _readable(rotated, fonts, width, height)
         chars = _vector_arrows(chars)
+        _accented_capitals(chars)
         g = read_graphics(page, crop, width, height)
         if any(f.white for f in fonts):
             chars, rotated = _visible(page, chars + rotated, fonts, g, width, height, rotated)

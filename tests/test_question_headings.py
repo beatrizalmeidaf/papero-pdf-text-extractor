@@ -180,12 +180,13 @@ def test_question_labels_inside_a_ruled_box_are_not_a_table():
 
 
 def _line(text, x, y, size, font=0):
-    chars = [
-        Char(c, x + k * size * 0.5, y, x + (k + 1) * size * 0.5, y + size, font)
-        for k, c in enumerate(text)
-    ]
-    for a, b in zip(text, chars, strict=True):
-        b.space = a == " "
+    """Glyphs as PDFium gives them: no space glyph, the next one marked as after a space."""
+    chars = []
+    for k, c in enumerate(text):
+        if c == " ":
+            continue
+        chars.append(Char(c, x + k * size * 0.5, y, x + (k + 1) * size * 0.5, y + size, font))
+        chars[-1].space = int(k > 0 and text[k - 1] == " ")
     return chars
 
 
@@ -219,3 +220,34 @@ def test_unreadable_pages_are_announced_at_the_top_of_the_markdown():
     md = doc.to_markdown()
     assert md.startswith("<!-- papero: aviso: 1 de 1 páginas")
     assert "aviso" not in Document(pages=doc.pages, page_count=1).to_markdown()
+
+
+def test_an_accented_capital_with_a_small_box_is_not_a_superscript():
+    from papero_extract.layout import _accented_capitals
+
+    word = _line("REDAÇÃO", 10, 76, 15)
+    word[5].y0, word[5].y1, word[5].size = 78.7, 87.6, 8.9
+    lower = _line("REDAÇãO", 10, 76, 15)
+    _accented_capitals(word)
+    _accented_capitals(lower)
+    assert (word[5].y0, word[5].y1) == (76, 91)
+    assert "".join(c.c for c in lower) == "REDAÇÃO"
+    name = _line("Vó Clarissa", 10, 76, 15)
+    _accented_capitals(name)
+    assert "".join(c.c for c in name) == "VóClarissa"
+    prose = _line("ação", 10, 76, 15)
+    _accented_capitals(prose)
+    assert "".join(c.c for c in prose) == "ação"
+
+
+def test_a_band_behind_one_line_of_text_is_not_a_figure():
+    from papero_extract.layout import FontInfo, Span, _banner
+
+    fonts = [FontInfo("Arial", False, False, False, False, False)]
+    line = Span(_line("Texto para as Questões de 06 a 10.", 35, 76, 11), fonts)
+    assert _banner((28, 71, 545, 96), [line], 11)
+    assert not _banner((28, 71, 545, 300), [line], 11)
+    ticks = [
+        Span(_line(t, x, 80, 11), fonts) for t, x in (("1990", 40), ("2000", 200), ("2010", 400))
+    ]
+    assert not _banner((28, 71, 545, 96), ticks, 11)
