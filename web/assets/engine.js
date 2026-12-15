@@ -1438,23 +1438,35 @@ function promptLine(s, spans) {
     /^\(?[a-eA-E]\)\s/.test(u.text.trim()));
 }
 function runsOn(s, spans, taken) {
+  if (s.height > s.width) return false; // vertical text (an axis title) never runs on
   return spans.some((t) => t !== s && !taken.includes(t) && s.y0 - t.y1 >= 0 && s.y0 - t.y1 < s.height * 0.8 &&
     Math.abs(t.x0 - s.x0) < 3 && t.width > s.width && t.text.split(/\s+/).filter(Boolean).length >= 6);
 }
 const AXIS_TEXT = /^(?:[−-]?[\d.,]+(?:\s+[−-]?[\d.,]+)*|[\p{L}\p{N}_]{1,4}(?:\s?\([\p{L}\p{N}_]{1,2}\))?\s?\([\p{L}\p{N}_/²³°%]{1,6}\))$/u;
+const POINT_NAMES = /^(?:[A-Z][′'’]?|\d{1,2}|[θα-ω])(?: (?:[A-Z][′'’]?|\d{1,2}|[θα-ω]))*$/;
+const POINT_MARKS = /[•∙·^]/g;
 function labelOf(s, box, body) {
   const t = s.text.trim();
   const rowName = s.bold && /^[IVX]{1,4}$/.test(t) && s.x1 <= box[0] + 2 && box[0] - s.x1 < 8;
   const value = AXIS_TEXT.test(t);
-  if (!t || (s.bold && !rowName) || s.size > body * (rowName ? 1.5 : value ? 1.45 : 1.05)) return false;
-  if (CAPTION.test(t) || listStart(t)) return false;
+  const points = POINT_NAMES.test(t.replace(POINT_MARKS, " ").split(/\s+/).filter(Boolean).join(" "));
+  const heading = s.bold && !rowName && s.size >= body * 0.85;
+  if (!t || heading || s.size > body * (rowName ? 1.5 : points ? 2.0 : value ? 1.45 : 1.05)) return false;
+  if (CAPTION.test(t) || listStart(t) || /^quest\s?[ãa]o\s*(?:n[º°o.]?\s*)?\d{1,3}/i.test(t)) return false;
   if (t.endsWith(".") && !/^[\d.,]+$/.test(t.slice(0, -1))) return false;
   const m = Math.max(s.size * 3.5, 18);
   if (!inside([s.x0, s.y0, s.x1, s.y1], [box[0] - m, box[1] - m, box[2] + m, box[3] + m])) return false;
   const beside = s.x1 <= box[0] + 2 || s.x0 >= box[2] - 2;
+  const outside = s.y0 >= box[3] - 1 || s.y1 <= box[1] + 1;
+  if (beside && outside) return false; // off a corner (the page number below and to the right)
   if (s.x1 <= box[0] + 2 && /^[A-E]$/.test(t)) return false;
   if (beside) return t.length <= 12 || s.height > s.width;
-  return t.length <= 60 && t.split(/\s+/).length <= 8 && s.width <= (box[2] - box[0]) * 1.1;
+  const words = t.split(/\s+/).length;
+  if (outside && ((t.startsWith("(") && t.length > 25) || (s.width >= (box[2] - box[0]) * 0.85 && words >= 6 && !value))) return false;
+  const own = [s.x0, s.y0, s.x1, s.y1];
+  const met = [Math.max(own[0], box[0]), Math.max(own[1], box[1]), Math.min(own[2], box[2]), Math.min(own[3], box[3])];
+  if (s.size < body * 0.9 && !t.startsWith("(") && area(met) >= area(own) * 0.6) return t.length <= 80; // small type mostly over the plot (its title, across the top edge)
+  return t.length <= 60 && (words <= 8 || value) && s.width <= (box[2] - box[0]) * 1.1;
 }
 function optionDrawings(g, spans) {
   const letters = spans.filter((s) => s.text.trim().length === 1 && "ABCDE".includes(s.text.trim()));

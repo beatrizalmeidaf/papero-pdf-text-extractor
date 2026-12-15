@@ -2769,10 +2769,18 @@ _AXIS_TEXT = re.compile(
 )
 
 
+_QUESTION_TITLE = re.compile(r"quest\s?[ãa]o\s*(?:n[º°o.]?\s*)?\d{1,3}", re.I)
+# Names of points and lengths in a geometry drawing ("A", "B•", "D 1 R", "θ"), often set
+# larger than the body text.
+_POINT_NAMES = re.compile(r"(?:[A-Z][′'’]?|\d{1,2}|[θα-ω])(?: (?:[A-Z][′'’]?|\d{1,2}|[θα-ω]))*")
+_POINT_MARKS = re.compile(r"[•∙·^]")
+
+
 def _label_of(s: Span, box: list[float], body: float) -> bool:
     """Does this text belong to the chart next to it (tick value, axis title, legend entry)?
 
-    Labels are set no bigger than the body text and not bold (that would be a heading).
+    Labels are set no bigger than the body text and not bold at body size (that would be a
+    heading); point names of a geometry drawing may be up to twice the body size.
     Beside the plot only short texts qualify — a line of the neighbouring column must not
     be pulled in; above or below it, axis titles and legend rows may run up to 8 words.
     """
@@ -2781,10 +2789,13 @@ def _label_of(s: Span, box: list[float], body: float) -> bool:
         s.bold and re.fullmatch(r"[IVX]{1,4}", t) and (s.x1 <= box[0] + 2 and box[0] - s.x1 < 8)
     )
     value = _AXIS_TEXT.fullmatch(t) is not None
-    big = 1.5 if row_name else 1.45 if value else 1.05
-    if not t or (s.bold and not row_name) or s.size > body * big:
+    points = _POINT_NAMES.fullmatch(" ".join(_POINT_MARKS.sub(" ", t).split())) is not None
+    big = 1.5 if row_name else 2.0 if points else 1.45 if value else 1.05
+    # Bold at body size is a heading; smaller bold is how some charts set their labels.
+    heading = s.bold and not row_name and s.size >= body * 0.85
+    if not t or heading or s.size > body * big:
         return False
-    if _CAPTION.match(t) or _is_list_start(t):
+    if _CAPTION.match(t) or _is_list_start(t) or _QUESTION_TITLE.match(t):
         return False
     if t.endswith(".") and not t[:-1].replace(",", "").replace(".", "").isdigit():
         return False
@@ -2792,18 +2803,26 @@ def _label_of(s: Span, box: list[float], body: float) -> bool:
     if not _inside((s.x0, s.y0, s.x1, s.y1), (box[0] - m, box[1] - m, box[2] + m, box[3] + m)):
         return False
     beside = s.x1 <= box[0] + 2 or s.x0 >= box[2] - 2
+    outside = s.y0 >= box[3] - 1 or s.y1 <= box[1] + 1
+    if beside and outside:
+        return False  # off a corner (the page number below and to the right)
     if s.x1 <= box[0] + 2 and re.fullmatch(r"[A-E]", t):
         return False
     if beside:
         return len(t) <= 12 or s.height > s.width
-    outside = s.y0 >= box[3] - 1 or s.y1 <= box[1] + 1
     if outside and (
         t.startswith("(")
         and len(t) > 25
-        or (s.width >= (box[2] - box[0]) * 0.85 and len(t.split()) >= 6)
+        or (s.width >= (box[2] - box[0]) * 0.85 and len(t.split()) >= 6 and not value)
     ):
         return False
-    return len(t) <= 60 and len(t.split()) <= 8 and s.width <= (box[2] - box[0]) * 1.1
+    if (
+        s.size < body * 0.9
+        and not t.startswith("(")
+        and _area(_meet((s.x0, s.y0, s.x1, s.y1), box)) >= _area((s.x0, s.y0, s.x1, s.y1)) * 0.6
+    ):
+        return len(t) <= 80  # small type mostly over the plot (its title, across the top edge)
+    return len(t) <= 60 and (len(t.split()) <= 8 or value) and s.width <= (box[2] - box[0]) * 1.1
 
 
 _PROSE_WORD = re.compile(r"[^\W\d_]{3,}")
@@ -2811,7 +2830,10 @@ _PROSE_WORD = re.compile(r"[^\W\d_]{3,}")
 
 def _runs_on(s: Span, spans: list[Span], taken: list[Span]) -> bool:
     """The short last line of a sentence started on the line above ("…do centro de" /
-    "massa da bola é"): prose, not a label, however short it is."""
+    "massa da bola é"): prose, not a label, however short it is. Vertical text (an axis
+    title) never is."""
+    if s.height > s.width:
+        return False
     for t in spans:
         if t is s or t in taken:
             continue
@@ -3042,6 +3064,10 @@ def _split_at_letters(box, inside, letters: list[Span], g: Graphics):
 
 def _area(b) -> float:
     return max(0.0, b[2] - b[0]) * max(0.0, b[3] - b[1])
+
+
+def _meet(a, b) -> tuple[float, float, float, float]:
+    return (max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3]))
 
 
 def _inside(inner, outer, tol: float = 0) -> bool:
