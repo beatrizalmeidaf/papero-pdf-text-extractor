@@ -1435,7 +1435,18 @@ function sourceLine(s, spans) {
 }
 function promptLine(s, spans) {
   return spans.some((u) => u !== s && u.y0 - s.y1 >= 0 && u.y0 - s.y1 < s.height * 1.5 && Math.abs(u.x0 - s.x0) < 3 &&
-    /^\(?[a-eA-E]\)\s/.test(u.text.trim()));
+    /^\(?[a-eA-E]\)(?:\s|$)/.test(u.text.trim()));
+}
+function rowGoesOn(s, box, spans) {
+  if (s.height > s.width) return false;
+  const m = Math.max(s.size * 3.5, 18);
+  const right = s.x0 >= box[2] - 2, left = s.x1 <= box[0] + 2;
+  if (!right && !left) return false;
+  return spans.some((u) => {
+    if (u === s || Math.min(s.y1, u.y1) - Math.max(s.y0, u.y0) < Math.min(s.height, u.height) * 0.5) return false;
+    if (right && u.x0 - s.x1 >= 0 && u.x0 - s.x1 < 80 && u.x1 > box[2] + m) return true;
+    return left && s.x0 - u.x1 >= 0 && s.x0 - u.x1 < 80 && u.x0 < box[0] - m;
+  });
 }
 function runsOn(s, spans, taken) {
   if (s.height > s.width) return false; // vertical text (an axis title) never runs on
@@ -1453,6 +1464,7 @@ function labelOf(s, box, body) {
   const heading = s.bold && !rowName && s.size >= body * 0.85;
   if (!t || heading || s.size > body * (rowName ? 1.5 : points ? 2.0 : value ? 1.45 : 1.05)) return false;
   if (CAPTION.test(t) || listStart(t) || /^quest\s?[ãa]o\s*(?:n[º°o.]?\s*)?\d{1,3}/i.test(t)) return false;
+  if (optionLetter(t) && !/^[A-E]$/.test(t)) return false;
   if (t.endsWith(".") && !/^[\d.,]+$/.test(t.slice(0, -1))) return false;
   const m = Math.max(s.size * 3.5, 18);
   if (!inside([s.x0, s.y0, s.x1, s.y1], [box[0] - m, box[1] - m, box[2] + m, box[3] + m])) return false;
@@ -1521,11 +1533,16 @@ function nearerOther(s, box, own, boxes) {
   return here > 0 && boxes.some((b) => b !== own && boxGap(s, b) < here);
 }
 
+const OPTION_MARK = /^(?:\(?([A-E])\)?|\(?([a-e])[).]|\(([a-e])\))$/;
+function optionLetter(text) {
+  const m = OPTION_MARK.exec(text.trim());
+  return m ? (m[1] || m[2] || m[3]).toUpperCase() : null;
+}
 function sideLetters(box, spans) {
-  const letters = spans.filter((s) => s.text.trim().length === 1 && "ABCDE".includes(s.text.trim()) &&
-    s.x1 <= box[0] + 3 && box[0] - s.x1 < 20 && box[1] <= (s.y0 + s.y1) / 2 && (s.y0 + s.y1) / 2 <= box[3])
+  const letters = spans.filter((s) => optionLetter(s.text) &&
+    s.x1 <= box[0] + 3 && box[0] - s.x1 < 20 && box[1] - s.height / 2 <= (s.y0 + s.y1) / 2 && (s.y0 + s.y1) / 2 <= box[3])
     .sort((a, b) => a.y0 - b.y0);
-  if (letters.length < 2 || !"ABCDE".includes(letters.map((s) => s.text.trim()).join(""))) return [];
+  if (letters.length < 2 || !"ABCDE".includes(letters.map((s) => optionLetter(s.text)).join(""))) return [];
   return letters;
 }
 
@@ -1596,7 +1613,7 @@ function detectFigures(g, spans, tables, width, height, charts, body = 10) {
       const left = letters.length ? box[0] - 3 : -Infinity;
       for (let pass = 0; pass < 3; pass++)
         for (const s of remaining) {
-          if (ins.includes(s) || s.x0 < left || !labelOf(s, box, body) || nearerOther(s, box, raw, boxes) || runsOn(s, remaining, ins) || sourceLine(s, remaining) || promptLine(s, remaining)) continue;
+          if (ins.includes(s) || s.x0 < left || !labelOf(s, box, body) || nearerOther(s, box, raw, boxes) || runsOn(s, remaining, ins) || rowGoesOn(s, box, remaining) || sourceLine(s, remaining) || promptLine(s, remaining)) continue;
           {
             ins.push(s);
             box = [Math.min(box[0], s.x0), Math.min(box[1], s.y0), Math.max(box[2], s.x1), Math.max(box[3], s.y1)];
@@ -2407,6 +2424,7 @@ async function analyzePage(pdf, number, opts) {
   }
   flushLines();
   lettersBeforeFigures(blocks);
+  optionFigures(blocks);
   optionFormulas(blocks);
   if (!opts.formulas) blocks.forEach((b) => { if (b.type === "formula") b.type = "paragraph"; });
 
@@ -2428,13 +2446,56 @@ async function analyzePage(pdf, number, opts) {
   return { page: result, pdfPage: page, sizes, chars: chars.length, crops };
 }
 
+function markPieces(b) {
+  if (!b.bbox || (b.type !== "list_item" && b.type !== "paragraph")) return null;
+  const words = `${b.marker || ""} ${b.text || ""}`.split(/\s+/).filter(Boolean);
+  if (words.length < 1 || words.length > 2 || !words.every((w) => optionLetter(w))) return null;
+  if (words.length === 1) return [b];
+  const [x0, y0, x1, y1] = b.bbox;
+  const w = (y1 - y0) * 0.6;
+  const piece = (word, box) => (/^[A-E]$/.test(word)
+    ? { ...b, type: "paragraph", marker: null, text: word, runs: null, bbox: box }
+    : { ...b, type: "list_item", marker: word, text: "", runs: null, bbox: box });
+  return [piece(words[0], [x0, y0, x0 + w * words[0].length, y1]), piece(words[1], [x1 - w * words[1].length, y0, x1, y1])];
+}
+function optionFigures(blocks) {
+  let i = 0;
+  while (i < blocks.length) {
+    let j = i;
+    const marks = [], figs = [];
+    for (; j < blocks.length; j++) {
+      const b = blocks[j];
+      const pieces = b.type === "figure" ? null : markPieces(b);
+      if (b.type === "figure" && b.bbox) figs.push(b);
+      else if (pieces) marks.push(...pieces);
+      else break;
+    }
+    if (marks.length >= 2 && figs.length === marks.length) {
+      const pairs = [], free = [...figs];
+      for (const m of marks) {
+        const h = m.bbox[3] - m.bbox[1], cy = (m.bbox[1] + m.bbox[3]) / 2;
+        const near = free.filter((f) => f.bbox[0] - m.bbox[2] >= -2 && f.bbox[0] - m.bbox[2] < 25 && f.bbox[1] - h <= cy && cy <= f.bbox[3]);
+        if (!near.length) break;
+        const f = near.reduce((a, c) => (c.bbox[0] - m.bbox[2] < a.bbox[0] - m.bbox[2] ? c : a));
+        free.splice(free.indexOf(f), 1);
+        pairs.push([optionLetter(m.marker || m.text), m, f]);
+      }
+      const letters = pairs.map((p) => p[0]).sort().join("");
+      if (!free.length && "ABCDE".includes(letters)) {
+        pairs.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+        blocks.splice(i, j - i, ...pairs.flatMap(([, m, f]) => [m, f]));
+      }
+    }
+    i = Math.max(j, i + 1);
+  }
+}
 function lettersBeforeFigures(blocks) {
   for (let i = 0; i + 1 < blocks.length; i++) {
     const f = blocks[i], b = blocks[i + 1];
     const letter = /^[A-E]$/.test((b.text || "").trim()) ||
       (b.type === "list_item" && !(b.text || "").trim() && /^\(?[A-Ea-e][).]?$/.test((b.marker || "").trim()));
     if (f.type === "figure" && f.bbox && b.bbox && letter &&
-        b.bbox[2] <= f.bbox[0] + 2 && f.bbox[1] <= (b.bbox[1] + b.bbox[3]) / 2 && (b.bbox[1] + b.bbox[3]) / 2 <= f.bbox[3]) {
+        b.bbox[2] <= f.bbox[0] + 2 && f.bbox[1] - (b.bbox[3] - b.bbox[1]) <= (b.bbox[1] + b.bbox[3]) / 2 && (b.bbox[1] + b.bbox[3]) / 2 <= f.bbox[3]) {
       blocks[i] = b; blocks[i + 1] = f;
     }
   }

@@ -14,8 +14,11 @@ from papero_extract.layout import (
     _letters_before_figures,
     _mark_furniture,
     _nearer_other,
+    _option_figures,
     _option_formulas,
+    _option_letter,
     _segments,
+    _side_letters,
     _split_at_letters,
     _typeset_math,
     math_latex,
@@ -182,3 +185,64 @@ def test_bare_letter_opening_a_formula_next_to_options_is_its_marker():
     lone = [Block("formula", None, text="A x = 2", latex="A x = 2")]
     _option_formulas(lone)
     assert lone[0].marker is None
+
+
+def test_option_marks_of_a_picture_grid_go_with_their_pictures_in_order():
+    # FUVEST 2022 Q61: photos in two columns, "(A) (D)" read as one line between them.
+    a, d = Block("figure", (44, 466, 158, 549)), Block("figure", (178, 466, 292, 549))
+    b, e = Block("figure", (44, 556, 158, 639)), Block("figure", (178, 556, 292, 639))
+    c = Block("figure", (44, 646, 158, 729))
+    blocks = [
+        a,
+        d,
+        Block("list_item", (27, 503, 175, 513), text="(D)", marker="(A)"),
+        b,
+        e,
+        Block("list_item", (27, 593, 175, 603), text="(E)", marker="(B)"),
+        Block("list_item", (27, 683, 38, 693), text="", marker="(C)"),
+        c,
+    ]
+    _option_figures(blocks)
+    assert [x.marker for x in blocks[::2]] == ["(A)", "(B)", "(C)", "(D)", "(E)"]
+    assert blocks[1::2] == [a, b, c, d, e]
+    doc = Document(pages=[Page(number=1, width=600, height=800, blocks=blocks)], page_count=1)
+    assert to_markdown(doc).count(")  <!-- figura") == 5
+
+
+def test_a_grid_with_a_picture_left_unlettered_is_left_alone():
+    blocks = [
+        Block("figure", (44, 466, 158, 549)),
+        Block("figure", (178, 466, 292, 549)),
+        Block("list_item", (27, 503, 40, 513), text="", marker="(A)"),
+        Block("list_item", (27, 593, 40, 603), text="", marker="(B)"),
+    ]
+    before = list(blocks)
+    _option_figures(blocks)
+    assert blocks == before
+
+
+def test_a_letter_level_with_the_top_of_its_chart_goes_first():
+    # UNESP 2021 Q64: "(C)" stands a little above the chart it names.
+    fig = Block("figure", (51, 513, 289, 583))
+    item = Block("list_item", (34, 505, 48, 518), text="", marker="(C)")
+    blocks = [fig, item]
+    _letters_before_figures(blocks)
+    assert blocks == [item, fig]
+
+
+def test_option_marks_in_every_style():
+    assert [_option_letter(t) for t in ("A", "(B)", "c)", "d.", "(e)")] == list("ABCDE")
+    assert _option_letter("F") is None and _option_letter("a") is None
+    assert _option_letter("(A) texto") is None
+
+
+def test_side_letters_may_be_in_parentheses():
+    # Mackenzie 2019 Q34: "a)" to "e)" by the drawings.
+    def mark(t, y):
+        return SimpleNamespace(text=t, x0=20, x1=30, y0=y, y1=y + 10, height=10)
+
+    letters = _side_letters([35, 0, 200, 500], [mark("a)", 40), mark("b)", 140), mark("c)", 240)])
+    assert [s.text for s in letters] == ["a)", "b)", "c)"]
+    # UNESP 2021 Q51: "(A)" a little above the top of the drawn options.
+    letters = _side_letters([35, 44, 200, 500], [mark("(A)", 37), mark("(B)", 140)])
+    assert [s.text for s in letters] == ["(A)", "(B)"]

@@ -2,7 +2,7 @@
 
 from types import SimpleNamespace
 
-from papero_extract.layout import _label_of, _runs_on
+from papero_extract.layout import _label_of, _prompt_line, _row_goes_on, _runs_on
 
 BODY = 11.0
 CHART = [67, 610, 283, 786]
@@ -79,3 +79,26 @@ def test_vertical_text_never_runs_on_a_sentence():
         "guir. Cada traçado corresponde a uma espécie (não mostrada", 32, 579, 286, 590
     )
     assert not _runs_on(axis, [axis, sentence], [])
+
+
+def test_a_word_of_the_next_column_line_is_no_label():
+    # UNESP 2021 Q66: "gos, ____ genes e ____ alelos." beside the chart of option (C).
+    box = [51, 513, 289, 583]
+    gos = _span("gos,", 305, 513, 323, 526, size=13)
+    rest = [
+        gos,
+        _span("genes e", 370, 513, 412, 526, size=13),
+        _span("alelos.", 470, 513, 510, 526, size=13),
+    ]
+    assert _row_goes_on(gos, box, rest)
+    assert not _row_goes_on(gos, box, [gos])
+
+
+def test_the_last_line_over_a_lettered_option_is_no_label():
+    # UNESP 2021 Q64: "que foram submetidas, é:" right over "(A)" and its chart.
+    line = _span("que foram submetidas, é:", 34, 299, 150, 311, size=13)
+    assert _prompt_line(line, [line, _span("(A)", 34, 320, 47, 333, size=13)])
+
+
+def test_a_parenthesised_option_mark_is_no_label():
+    assert not _label_of(_span("(A)", 34, 320, 47, 333), [51, 324, 285, 397], BODY)

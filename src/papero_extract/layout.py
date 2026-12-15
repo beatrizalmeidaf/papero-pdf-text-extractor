@@ -23,7 +23,7 @@ import math
 import re
 import unicodedata
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import cached_property
 
 import pypdfium2 as pdfium
@@ -2797,6 +2797,8 @@ def _label_of(s: Span, box: list[float], body: float) -> bool:
         return False
     if _CAPTION.match(t) or _is_list_start(t) or _QUESTION_TITLE.match(t):
         return False
+    if _option_letter(t) and not re.fullmatch(r"[A-E]", t):  # "(A)": the option's mark
+        return False
     if t.endswith(".") and not t[:-1].replace(",", "").replace(".", "").isdigit():
         return False
     m = max(s.size * 3.5, 18)
@@ -2847,6 +2849,26 @@ def _runs_on(s: Span, spans: list[Span], taken: list[Span]) -> bool:
     return False
 
 
+def _row_goes_on(s: Span, box: list[float], spans: list[Span]) -> bool:
+    """A word beside the plot whose line carries on, past the reach of a label, in the
+    neighbouring column ("gos, ____ genes e ____ alelos."): a piece of that line."""
+    if s.height > s.width:
+        return False
+    m = max(s.size * 3.5, 18)
+    right = s.x0 >= box[2] - 2
+    left = s.x1 <= box[0] + 2
+    if not (right or left):
+        return False
+    for u in spans:
+        if u is s or min(s.y1, u.y1) - max(s.y0, u.y0) < min(s.height, u.height) * 0.5:
+            continue
+        if right and 0 <= u.x0 - s.x1 < 80 and u.x1 > box[2] + m:
+            return True
+        if left and 0 <= s.x0 - u.x1 < 80 and u.x0 < box[0] - m:
+            return True
+    return False
+
+
 _SOURCE_START = re.compile(
     r"\(\s*(?:Adaptado|Fonte|Dispon[íi]vel|Extra[íi]do|Retirado|Texto|Imagens?|Mapa|Gr[áa]fico)\b",
     re.I,
@@ -2877,7 +2899,7 @@ def _prompt_line(s: Span, spans: list[Span]) -> bool:
     return any(
         0 <= u.y0 - s.y1 < s.height * 1.5
         and abs(u.x0 - s.x0) < 3
-        and re.match(r"\(?[a-eA-E]\)\s", u.text.strip())
+        and re.match(r"\(?[a-eA-E]\)(?:\s|$)", u.text.strip())
         for u in spans
         if u is not s
     )
@@ -2951,6 +2973,7 @@ def detect_figures(
                         and _label_of(s, box, body)
                         and not _nearer_other(s, box, raw, boxes)
                         and not _runs_on(s, remaining, inside)
+                        and not _row_goes_on(s, box, remaining)
                         and not _source_line(s, remaining)
                         and not _prompt_line(s, remaining)
                     ):
@@ -3012,22 +3035,30 @@ def _nearer_other(s, box, own, boxes) -> bool:
     return here > 0 and any(b is not own and _box_gap(s, b) < here for b in boxes)
 
 
+_OPTION_MARK = re.compile(r"\(?([A-E])\)?|\(?([a-e])[).]|\(([a-e])\)")
+
+
+def _option_letter(text: str) -> str | None:
+    """The letter of an option mark set alone ("A", "(B)", "c)", "d."), upper case."""
+    m = _OPTION_MARK.fullmatch(text.strip())
+    return next(g for g in m.groups() if g).upper() if m else None
+
+
 def _side_letters(box, spans) -> list[Span]:
-    """Option letters in a column at the left of a drawing ("A" by one graph, "B" by the
+    """Option letters in a column at the left of a drawing ("A" by one graph, "b)" by the
     next), top to bottom."""
     letters = sorted(
         (
             s
             for s in spans
-            if len(s.text.strip()) == 1
-            and s.text.strip() in "ABCDE"
+            if _option_letter(s.text)
             and s.x1 <= box[0] + 3
             and box[0] - s.x1 < 20
-            and box[1] <= (s.y0 + s.y1) / 2 <= box[3]
+            and box[1] - s.height / 2 <= (s.y0 + s.y1) / 2 <= box[3]
         ),
         key=lambda s: s.y0,
     )
-    if len(letters) < 2 or "".join(s.text.strip() for s in letters) not in "ABCDE":
+    if len(letters) < 2 or "".join(_option_letter(s.text) for s in letters) not in "ABCDE":
         return []
     return letters
 
@@ -3783,6 +3814,7 @@ def analyze_page(pdf: pdfium.PdfDocument, index: int, opts: LayoutOptions) -> Pa
             i += 1
         blocks += lines_to_blocks(pending, body, edges)
         _letters_before_figures(blocks)
+        _option_figures(blocks)
         _option_formulas(blocks)
         if not opts.detect_formulas:
             for b in blocks:
@@ -3834,8 +3866,8 @@ _BARE_OPTION = re.compile(r"([A-E]) (?=\S)")
 
 
 def _letters_before_figures(blocks: list[Block]) -> None:
-    """An option that is a drawing ("A" set at the middle of its left side) is read from the
-    top of the drawing, so the letter came out after it: put it first."""
+    """An option that is a drawing ("A" set at the middle of its left side, or level with its
+    top) is read from the top of the drawing, so the letter came out after it: put it first."""
     for i in range(len(blocks) - 1):
         f, b = blocks[i], blocks[i + 1]
         if (
@@ -3851,9 +3883,71 @@ def _letters_before_figures(blocks: list[Block]) -> None:
                 )
             )
             and b.bbox[2] <= f.bbox[0] + 2
-            and f.bbox[1] <= (b.bbox[1] + b.bbox[3]) / 2 <= f.bbox[3]
+            and f.bbox[1] - (b.bbox[3] - b.bbox[1]) <= (b.bbox[1] + b.bbox[3]) / 2 <= f.bbox[3]
         ):
             blocks[i], blocks[i + 1] = b, f
+
+
+def _mark_pieces(b: Block) -> list[Block] | None:
+    """A block that is only option marks ("(A)", or "(A) (D)": the marks of two pictures on
+    one row, read as one line) as one block per mark, each where its mark stands."""
+    if not b.bbox or b.type not in ("list_item", "paragraph"):
+        return None
+    words = f"{b.marker or ''} {b.text or ''}".split()
+    if not 1 <= len(words) <= 2 or not all(_option_letter(w) for w in words):
+        return None
+    if len(words) == 1:
+        return [b]
+    x0, y0, x1, y1 = b.bbox
+    w = (y1 - y0) * 0.6
+
+    def piece(word, box):
+        if re.fullmatch(r"[A-E]", word):  # a bare letter reads as text, "(A)" as a marker
+            return replace(b, type="paragraph", marker=None, text=word, runs=None, bbox=box)
+        return replace(b, type="list_item", marker=word, text="", runs=None, bbox=box)
+
+    return [
+        piece(words[0], (x0, y0, x0 + w * len(words[0]), y1)),
+        piece(words[1], (x1 - w * len(words[1]), y0, x1, y1)),
+    ]
+
+
+def _option_figures(blocks: list[Block]) -> None:
+    """Options that are pictures in a grid ("(A)" by the first photo, "(D)" by the one to
+    its right, same row): each mark goes with the picture just right of it, and the options
+    are read A to E."""
+    i = 0
+    while i < len(blocks):
+        j, marks, figs = i, [], []
+        while j < len(blocks):
+            b = blocks[j]
+            pieces = None if b.type == "figure" else _mark_pieces(b)
+            if b.type == "figure" and b.bbox:
+                figs.append(b)
+            elif pieces:
+                marks += pieces
+            else:
+                break
+            j += 1
+        if len(marks) >= 2 and len(figs) == len(marks):
+            pairs, free = [], list(figs)
+            for m in marks:
+                h, cy = m.bbox[3] - m.bbox[1], (m.bbox[1] + m.bbox[3]) / 2
+                near = [
+                    f
+                    for f in free
+                    if -2 <= f.bbox[0] - m.bbox[2] < 25 and f.bbox[1] - h <= cy <= f.bbox[3]
+                ]
+                if not near:
+                    break
+                f = min(near, key=lambda f: f.bbox[0] - m.bbox[2])
+                free.remove(f)
+                pairs.append((_option_letter(m.marker or m.text), m, f))
+            letters = "".join(sorted(p[0] for p in pairs))
+            if not free and letters in "ABCDE":
+                pairs.sort(key=lambda p: p[0])
+                blocks[i:j] = [x for _, m, f in pairs for x in (m, f)]
+        i = max(j, i + 1)
 
 
 def _visible(page, chars, fonts, g, width, height, rotated_list):
