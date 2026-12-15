@@ -296,15 +296,32 @@ function typesetMath(chars, g) {
       ((x0 - sz * 1.5 <= c.x1 && c.x1 <= x0 + 0.5) || (x1 - 0.5 <= c.x0 && c.x0 <= x1 + sz * 1.5)) &&
       !bars.some(([, a, b]) => a - 1 <= cx(c) && cx(c) <= b + 1));
   };
+  const spills = (idx, x0, x1, y) => {
+    const sz = median(idx.map((i) => size(chars[i]))), mid = median(idx.map((i) => cy(chars[i])));
+    const bars = rules.filter(([ry, a, b]) => Math.abs(ry - y) <= 1.5 && !(a === x0 && b === x1));
+    const members = new Set(idx);
+    return chars.some((c, i) => !members.has(i) && Math.abs(cy(c) - mid) < sz * 0.3 && c.x1 > x0 - sz * 1.5 && c.x0 < x1 + sz * 1.5 &&
+      !bars.some(([, a, b]) => a - 1 <= cx(c) && cx(c) <= b + 1));
+  };
   const walled = (y, x) => g.vrules.some(([vx, vy0, vy1]) => Math.abs(vx - x) <= 1.5 && vy0 - 1.5 <= y && y <= vy1 + 1.5);
   for (const [y, x0, x1] of rules) {
     if (walled(y, x0) && walled(y, x1)) continue;
-    const num = [], den = [];
+    const num = [], loose = [];
+    let den = [];
     chars.forEach((c, i) => {
       if (gone.has(i) || put.has(i) || !(x0 - 1 <= cx(c) && cx(c) <= x1 + 1)) return;
       if (Math.abs(c.y1 - y) <= size(c) * 0.3 && cy(c) < y) num.push(i);
       else if (Math.abs(c.y0 - y) <= size(c) * 0.3 && cy(c) > y) den.push(i);
+      else if (Math.abs(c.y0 - y) <= size(c) * 0.4 && cy(c) > y) loose.push(i);
     });
+    if (num.length && loose.length && !den.length) {
+      const lsz = median(loose.map((i) => size(chars[i]))), lcy = median(loose.map((i) => cy(chars[i])));
+      chars.forEach((c, i) => {
+        if (!(x0 - 1 <= cx(c) && cx(c) <= x1 + 1) || loose.includes(i) || num.includes(i) || gone.has(i) || put.has(i)) return;
+        if (cy(c) > y && Math.abs(cy(c) - lcy) < lsz * 0.3) loose.push(i);
+      });
+      if (loose.length <= 8 && !spills(loose, x0, x1, y)) den = loose.sort((a, b) => a - b);
+    }
     if (!den.length || num.length > 40 || den.length > 40) continue;
     let raised = [];
     let powers = [];

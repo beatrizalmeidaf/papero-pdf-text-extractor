@@ -1,9 +1,11 @@
 """Does a PDF carry a text layer papero can read? Per page: readable text, scanned image,
-invisible OCR text, or glyphs without Unicode (fonts without ToUnicode)."""
+invisible OCR text, or glyphs without Unicode (fonts without ToUnicode, or with a map that
+gives other letters)."""
 
 from __future__ import annotations
 
 import ctypes
+import re
 from collections import Counter
 from dataclasses import dataclass, field
 
@@ -16,6 +18,12 @@ MIN_WORD_CHARS = 30
 BAD_SHARE = 0.1
 IMAGE_SHARE = 0.6
 NATIVE_SHARE = 0.9
+SHIFTED_SHARE = 0.065
+MIN_SHIFT_WORDS = 40
+
+_WORD = re.compile(r"[^\W\d_]{4,}")
+_WORD_CASE = re.compile(r"[^\W\d_][^\W\d_A-ZÀ-Þ]*|[A-ZÀ-Þ]+")
+_VOWELS = frozenset("aeiouyáéíóúâêôãõàüAEIOUYÁÉÍÓÚÂÊÔÃÕÀÜ")
 
 PAGE_KINDS = ("text", "scanned", "ocr_layer", "unmapped", "blank")
 
@@ -49,6 +57,21 @@ def _objects(raws):
             )
 
 
+def shifted_share(text: str) -> float:
+    """Share of the letters in words that are no words: capitals inside them or hardly a
+    vowel. Fonts whose Unicode map is off by a constant (ENEM 2018: "PRVWUDGR QR JUi¿FR"
+    for "mostrado no gráfico") give 9 to 70% of a page; real text stays under 5%."""
+    words = _WORD.findall(text)
+    if len(words) < MIN_SHIFT_WORDS:
+        return 0.0
+    bad = sum(
+        len(w)
+        for w in words
+        if not _WORD_CASE.fullmatch(w) or sum(c in _VOWELS for c in w) < len(w) * 0.2
+    )
+    return bad / sum(map(len, words))
+
+
 def page_kind(page: pdfium.PdfPage) -> str:
     width, height = page.get_size()
     textpage = page.get_textpage()
@@ -77,7 +100,7 @@ def page_kind(page: pdfium.PdfPage) -> str:
         return "scanned" if image_area >= width * height * IMAGE_SHARE or n == 0 else "blank"
     if invisible > visible:
         return "ocr_layer"
-    if bad > max(20, n * BAD_SHARE):
+    if bad > max(20, n * BAD_SHARE) or shifted_share(text) > SHIFTED_SHARE:
         return "unmapped"
     return "text"
 

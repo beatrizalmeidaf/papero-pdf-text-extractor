@@ -352,7 +352,8 @@ def assemble(
         if unreadable:
             warnings.append(
                 f"unmapped_pages: {len(unreadable)} de {len(doc_pages)} páginas com fontes sem "
-                f"mapa Unicode ({_page_spec(unreadable)}); o texto delas sai ilegível: use OCR"
+                f"mapa Unicode ou com mapa errado ({_page_spec(unreadable)}); o texto delas "
+                "sai ilegível: use OCR"
             )
 
     scanned = [p for p in doc_pages if p.scanned]
@@ -384,7 +385,8 @@ def assemble(
 
 
 def _unmapped_pages(data: bytes, password: str | None, numbers: list[int]) -> list[int]:
-    """Pages whose text layer is codes of fonts without a Unicode map (ENEM 2021): what
+    """Pages whose text layer is codes of fonts without a Unicode map (ENEM 2021), or with
+    one that gives other letters (ENEM 2018): what
     PDFium reads there is not the text on the page, only OCR of the image recovers it."""
     from .textlayer import page_kind
 

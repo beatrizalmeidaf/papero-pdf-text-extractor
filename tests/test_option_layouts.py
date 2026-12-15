@@ -246,3 +246,25 @@ def test_side_letters_may_be_in_parentheses():
     # UNESP 2021 Q51: "(A)" a little above the top of the drawn options.
     letters = _side_letters([35, 44, 200, 500], [mark("(A)", 37), mark("(B)", 140)])
     assert [s.text for s in letters] == ["(A)", "(B)"]
+
+
+def test_a_denominator_a_little_below_its_bar_still_makes_a_fraction():
+    # ENEM 2018 Q148 (D): "50" over "4X", the glyph boxes 3 pt clear of the bar.
+    chars = [
+        Char("5", 341.2, 606.0, 346.7, 615.3, 0),
+        Char("0", 346.8, 606.0, 352.4, 615.3, 0),
+        Char("4", 339.7, 620.3, 345.3, 629.5, 0),
+        Char("X", 345.9, 620.3, 353.9, 627.4, 0),
+    ]
+    out = _typeset_math(chars, Graphics(hrules=[(617.1, 339.1, 354.5)]))
+    assert "".join(c.c for c in out).strip("⁣⁤") == "50⁄4X"
+
+
+def test_a_line_of_text_a_little_below_a_rule_is_no_denominator():
+    # UNICAMP 2026: "EHCP" in a table, the source line just under its bottom border.
+    top = [Char(c, 63.8 + 5 * k, 684.4, 68.5 + 5 * k, 695.7, 0) for k, c in enumerate("EHCP")]
+    source = "(Adaptado da Resolução ANP nº 907 de 18/11/2022.)"
+    line = [Char(c, 31.3 + 3.7 * k, 700.2, 34.9 + 3.7 * k, 709.5, 0) for k, c in enumerate(source)]
+    g = Graphics(hrules=[(697.3, 30.3, 117.5), (697.3, 115.5, 202.1), (697.3, 200.1, 287.3)])
+    out = _typeset_math(top + [c for c in line if c.c != " "], g)
+    assert "⁄" not in "".join(c.c for c in out)

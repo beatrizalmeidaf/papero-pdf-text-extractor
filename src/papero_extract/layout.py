@@ -485,6 +485,22 @@ def _typeset_math(chars: list[Char], g: Graphics) -> list[Char]:
             for i, c in enumerate(chars)
         )
 
+    def spills(idx: list[int], x0: float, x1: float, y: float) -> bool:
+        """Other glyphs on the row of these, about the rule and not under a bar of their own:
+        the row is a line of text (a source under a table border)."""
+        size = _median(chars[i].size for i in idx)
+        cy = _median(chars[i].cy for i in idx)
+        bars = [(a, b) for ry, a, b in rules if abs(ry - y) <= 1.5 and (a, b) != (x0, x1)]
+        members = set(idx)
+        return any(
+            i not in members
+            and abs(c.cy - cy) < size * 0.3
+            and c.x1 > x0 - size * 1.5
+            and c.x0 < x1 + size * 1.5
+            and not any(a - 1 <= c.cx <= b + 1 for a, b in bars)
+            for i, c in enumerate(chars)
+        )
+
     labels = {
         k
         for i in range(1, len(chars))
@@ -509,6 +525,7 @@ def _typeset_math(chars: list[Char], g: Graphics) -> list[Char]:
             continue
         num: list[int] = []
         den: list[int] = []
+        loose: list[int] = []
         under = by_x[bisect.bisect_left(centres, x0 - 1) : bisect.bisect_right(centres, x1 + 1)]
         for i in sorted(under):
             c = chars[i]
@@ -518,6 +535,25 @@ def _typeset_math(chars: list[Char], g: Graphics) -> list[Char]:
                 num.append(i)
             elif abs(c.y0 - y) <= c.size * 0.3 and c.cy > y:
                 den.append(i)
+            elif abs(c.y0 - y) <= c.size * 0.4 and c.cy > y:
+                loose.append(i)
+        # A denominator a little further down (fonts with tall glyph boxes), when its row is
+        # only that: not a line of text under an underline or a table border.
+        if num and loose and not den:
+            lsize = _median(chars[i].size for i in loose)
+            lcy = _median(chars[i].cy for i in loose)
+            loose += [
+                i
+                for i in under
+                if i not in loose
+                and i not in num
+                and i not in gone
+                and i not in put
+                and chars[i].cy > y
+                and abs(chars[i].cy - lcy) < lsize * 0.3
+            ]
+            if len(loose) <= 8 and not spills(loose, x0, x1, y):
+                den = sorted(loose)
         if not den or len(num) > 40 or len(den) > 40:
             continue
         raised: list[int] = []
