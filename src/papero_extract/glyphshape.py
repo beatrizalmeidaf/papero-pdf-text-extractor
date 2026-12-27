@@ -10,6 +10,7 @@ parentheses (top, bottom and extension, stacked by the layout program).
 from __future__ import annotations
 
 Shape = str
+MAX_SIDE = 240  # px, rendered: an ordinary 20 pt glyph at the default scale
 
 
 def classify(dark: list[list[bool]]) -> Shape | None:
@@ -87,6 +88,8 @@ def render_shape(page, box: tuple[float, float, float, float], scale: float = 12
     margins = (x0 - pad - cl, b - pad - cb, cr - r - pad, ct - t - pad)
     if min(margins) < 0 or r - x0 <= 0 or t - b <= 0:
         return None
+    # a broken font can report a box as large as the page: the shape shows just as well small
+    scale = min(scale, MAX_SIDE / max(r - x0, t - b))
     img = page.render(scale=scale, crop=margins).to_pil().convert("L")
     width, height = img.size
     px = img.load()
