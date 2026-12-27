@@ -216,6 +216,12 @@ def assess(doc: Document, reference: dict[int, str] | None = None) -> Fidelity:
     issues = _Issues()
     chars = garbled = 0
 
+    carried: dict[int, list[str]] = {}
+    for page in doc.pages:
+        for b in page.blocks:
+            for part in b.continues or []:
+                carried.setdefault(part["page"], []).append(part["text"])
+
     for page in doc.pages:
         output = _page_output(page)
         chars += len(output)
@@ -223,7 +229,9 @@ def assess(doc: Document, reference: dict[int, str] | None = None) -> Fidelity:
         garbled += bad
 
         if reference is not None and not page.scanned:
-            matched, total = _coverage(reference.get(page.number, ""), output)
+            matched, total = _coverage(
+                reference.get(page.number, ""), "\n".join([output, *carried.get(page.number, [])])
+            )
             signals["text"].ok += matched
             signals["text"].total += total
             if total >= TEXT_MIN and matched < total * TEXT_WARNING:

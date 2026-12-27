@@ -114,6 +114,10 @@ export function assess(doc, reference = null, captionText = () => true) {
     found.set(code, issue);
   };
   let chars = 0, bad = 0;
+  const carried = new Map();
+  for (const page of doc.pages)
+    for (const b of page.blocks)
+      for (const part of b.continues || []) carried.set(part.page, [...(carried.get(part.page) || []), part.text]);
 
   for (const page of doc.pages) {
     const mark = { missing: [], flags: new Map() };
@@ -125,7 +129,7 @@ export function assess(doc, reference = null, captionText = () => true) {
     bad += garbled(output);
 
     if (reference && !page.scanned) {
-      const c = coverage(reference.get(page.number) || [], output);
+      const c = coverage(reference.get(page.number) || [], [output, ...(carried.get(page.number) || [])].join("\n"));
       signals.text.ok += c.matched;
       signals.text.total += c.total;
       mark.missing = c.missing;

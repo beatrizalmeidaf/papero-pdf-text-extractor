@@ -74,6 +74,7 @@ class Block:
     tracking: float | None = None
     runs: list[dict] | None = None
     line_boxes: list | None = field(default=None, repr=False)
+    continues: list[dict] | None = None
 
     def to_dict(self, embed_images: bool = True) -> dict:
         out: dict = {"id": self.id, "type": self.type, "order": self.order}
@@ -101,6 +102,8 @@ class Block:
             out["format"] = fmt
         if self.runs:
             out["runs"] = self.runs
+        if self.continues:
+            out["continues"] = self.continues
         if self.image is not None:
             out["image"] = self.image.to_dict(embed_images)
         return out

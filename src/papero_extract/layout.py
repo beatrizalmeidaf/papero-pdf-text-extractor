@@ -138,6 +138,7 @@ class FontInfo:
     white: bool = False
     pt: float = 0.0
     tex: str = ""
+    skew: bool = False
 
 
 @dataclass(slots=True)
@@ -847,12 +848,13 @@ def _font_info(obj: int, cache: dict) -> FontInfo:
             or any(k in low for k in ("mono", "courier", "consol", "menlo", "inconsolata")),
         )
     name, bold, italic, maths, mono = known
-    rotated = white = False
+    rotated = white = skew = False
     pt = 0.0
     if obj:
         m = pr.FS_MATRIX()
         if _obj_matrix(obj, ctypes.addressof(m)):
             rotated = abs(m.b) > abs(m.a) * 0.2 or abs(m.c) > abs(m.d) * 0.2
+            skew = rotated and abs(m.a) > abs(m.b) * 0.2
             size = ctypes.c_float()
             if _obj_font_size(obj, ctypes.addressof(size)):
                 pt = size.value * math.sqrt(abs(m.a * m.d - m.b * m.c))
@@ -864,7 +866,7 @@ def _font_info(obj: int, cache: dict) -> FontInfo:
                 white = rgba[3] > 0 and min(rgba[0], rgba[1], rgba[2]) >= 250
     return FontInfo(
         name=name, bold=bold, italic=italic, math=maths, mono=mono,
-        rotated=rotated, white=white, pt=pt,
+        rotated=rotated, white=white, pt=pt, skew=skew,
     )  # fmt: skip
 
 
@@ -2383,10 +2385,29 @@ def _logical_rows(spans: list[Span], ys: list[float], xs: list[float]) -> list[f
 _QUESTION_CELL = re.compile(r"quest\s?[ãa]o\s*\d{1,3}", re.I)
 
 
+def _split_at_rules(s: Span, boxes, vrules) -> list[Span]:
+    """A line cut at the drawn column rules it runs across: cells set with no padding leave
+    no gap between the last word of one and the first of the next ("circuitos,|Área")."""
+    cy = (s.y0 + s.y1) / 2
+    if not any(b[0] - 2 <= s.x1 and s.x0 <= b[2] + 2 and b[1] <= cy <= b[3] for b in boxes):
+        return [s]
+    xs = [x for x, y0, y1 in vrules if s.x0 < x < s.x1 and y0 <= cy <= y1]
+    parts: list[list[Char]] = [[s.chars[0]]]
+    for a, b in zip(s.chars, s.chars[1:], strict=False):
+        if any(a.cx < x < b.cx and a.x1 <= x + 1.5 and b.x0 >= x - 1.5 for x in xs):
+            parts.append([])
+        parts[-1].append(b)
+    return [Span(p, s.fonts) for p in parts] if len(parts) > 1 else [s]
+
+
 def detect_ruled_tables(spans: list[Span], g: Graphics) -> tuple[list[Block], list[Span]]:
     tables: list[Block] = []
     used: set[int] = set()
-    for bbox, xs, ys, real_v in ruled_regions(g, spans):
+    regions = ruled_regions(g, spans)
+    if any(real_v for *_, real_v in regions):
+        boxes = [bbox for bbox, _, _, real_v in regions if real_v]
+        spans = [p for s in spans for p in _split_at_rules(s, boxes, g.vrules)]
+    for bbox, xs, ys, real_v in regions:
         x0, y0, x1, y1 = bbox
         inside = [
             i for i, s in enumerate(spans)
@@ -2950,7 +2971,9 @@ def detect_figures(
     charts: list[list[float]] | None = None,
     body: float = 10.0,
 ):
-    """Raster images + vector charts. Labels inside (or hugging) a figure belong to it."""
+    """Raster images + vector charts. Labels inside (or hugging) a figure belong to it. A
+    page-size image with words over it is the paper they are printed on (a letterhead, a
+    scan under its OCR text): the words are the page's own text."""
     raster = [list(b) for b in g.images]
     if charts is None:
         charts = chart_regions(g, width, height, spans)
@@ -2980,6 +3003,8 @@ def detect_figures(
             or (words >= 3 and _banner(box, inside, body))
         )
         full_page = _area(box) > width * height * 0.85
+        if full_page and is_raster and words >= 3:
+            continue
         letters = _side_letters(box, remaining)
         if prose and not full_page:
             if not is_raster:
@@ -3793,6 +3818,7 @@ def analyze_page(pdf: pdfium.PdfDocument, index: int, opts: LayoutOptions) -> Pa
         page_gaps: list = []
         chars = _typeset_math(chars, g)
         spans = build_spans(chars, fonts, page_gaps) if chars else []
+        stamps, rotated = _stamps(rotated, fonts, width, height)
         rot_spans = [Span(grp, fonts) for grp in _group_rotated(rotated)]
         sizes: Counter = Counter(round(c.size * 2) / 2 for c in chars)
         body = sizes.most_common(1)[0][0] if sizes else 10.0
@@ -3857,6 +3883,7 @@ def analyze_page(pdf: pdfium.PdfDocument, index: int, opts: LayoutOptions) -> Pa
                 if b.type == "formula":
                     b.type = "paragraph"
 
+        blocks += stamps
         result = Page(index + 1, width, height, blocks)
         result.scanned = not chars and any(_area(b) > width * height * 0.5 for b in g.images)
         if opts.images:
@@ -4027,6 +4054,39 @@ def _visible(page, chars, fonts, g, width, height, rotated_list):
     return [c for c in kept if id(c) not in rot_ids], [c for c in kept if id(c) in rot_ids]
 
 
+STAMP_MARGIN = 0.12
+STAMP_SPAN = 0.25
+
+
+def _stamps(
+    chars: list[Char], fonts: list[FontInfo], width: float, height: float
+) -> tuple[list[Block], list[Char]]:
+    """Text stamped over the finished page: the signature line that runs up a side margin
+    ("Assinado por 1 pessoa: …") and the slanted watermark across the page ("DOCUMENTO
+    ASSINADO DIGITALMENTE"). It is no part of the text it lies on, so it is kept as furniture
+    instead of being read into the lines it crosses. -> (blocks, the other rotated glyphs)"""
+    stamped: list[list[Char]] = []
+    slanted = [c for c in chars if fonts[c.font].skew]
+    for group in _group_rotated(slanted):
+        w = max(c.x1 for c in group) - min(c.x0 for c in group)
+        h = max(c.y1 for c in group) - min(c.y0 for c in group)
+        if w > width * STAMP_SPAN and h > height * STAMP_SPAN:
+            stamped.append(group)
+    upright = [c for c in chars if not fonts[c.font].skew]
+    for side in (
+        [c for c in upright if c.x1 <= width * STAMP_MARGIN],
+        [c for c in upright if c.x0 >= width * (1 - STAMP_MARGIN)],
+    ):
+        if side and max(c.y1 for c in side) - min(c.y0 for c in side) > height * STAMP_SPAN:
+            stamped.append(side)
+    taken = {id(c) for group in stamped for c in group}
+    blocks = []
+    for group in stamped:
+        s = Span(group, fonts)
+        blocks.append(Block("footer", (s.x0, s.y0, s.x1, s.y1), text=s.text))
+    return blocks, [c for c in chars if id(c) not in taken]
+
+
 def _group_rotated(chars: list[Char]) -> list[list[Char]]:
     groups: list[list[Char]] = []
     for ch in chars:
@@ -4113,7 +4173,8 @@ def finalize(results: list[PageResult], heading_hints: dict[str, int] | None = N
 
 def _join_option_tails(pages: list[Page]) -> None:
     """An option cut by the end of a column or page ("(D) … reinventa a tradição da literatura"
-    / "regionalista do Brasil, …"): the lower-case rest is the same option, not a paragraph."""
+    / "regionalista do Brasil, …"): the lower-case rest is the same option, not a paragraph.
+    What came from another page is noted in `continues`, so it can still be cited there."""
     prev: Block | None = None
     prev_page: Page | None = None
     for p in pages:
@@ -4135,9 +4196,16 @@ def _join_option_tails(pages: list[Page]) -> None:
                     or b.bbox[1] < prev.bbox[1]
                     or p is not prev_page
                 )
+                and p.number - prev_page.number <= 1
             ):
                 before = (prev.text or "").rstrip()
                 prev.text = before + " " + t
+                if p is not prev_page:
+                    box = [round(v, 2) for v in b.bbox] if b.bbox else None
+                    prev.continues = [
+                        *(prev.continues or []),
+                        {"page": p.number, "bbox": box, "text": t},
+                    ]
                 if prev.runs or b.runs:
                     prev.runs = [
                         *(

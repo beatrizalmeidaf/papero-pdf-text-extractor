@@ -1108,10 +1108,27 @@ function logicalRows(spans, ys, xs) {
   return [...new Set(cluster(edges, 2))];
 }
 const QUESTION_CELL = /^quest\s?[ãa]o\s*\d{1,3}$/i;
+// A line cut at the drawn column rules it runs across (see layout._split_at_rules).
+function splitAtRules(s, boxes, vrules) {
+  const cy = (s.y0 + s.y1) / 2;
+  if (!boxes.some((b) => b[0] - 2 <= s.x1 && s.x0 <= b[2] + 2 && b[1] <= cy && cy <= b[3])) return [s];
+  const xs = vrules.filter(([x, y0, y1]) => s.x0 < x && x < s.x1 && y0 <= cy && cy <= y1).map((r) => r[0]);
+  const parts = [[s.chars[0]]];
+  for (let k = 1; k < s.chars.length; k++) {
+    const a = s.chars[k - 1], b = s.chars[k];
+    if (xs.some((x) => (a.x0 + a.x1) / 2 < x && x < (b.x0 + b.x1) / 2 && a.x1 <= x + 1.5 && b.x0 >= x - 1.5)) parts.push([]);
+    parts[parts.length - 1].push(b);
+  }
+  return parts.length > 1 ? parts.map((p) => new Span(p, s.fonts)) : [s];
+}
+
 function detectRuledTables(spans, g) {
   const tables = [];
   const used = new Set();
-  for (const region of ruledRegions(g, spans)) {
+  const regions = ruledRegions(g, spans);
+  const ruledBoxes = regions.filter((r) => r.realV).map((r) => r.bbox);
+  if (ruledBoxes.length) spans = spans.flatMap((s) => splitAtRules(s, ruledBoxes, g.vrules));
+  for (const region of regions) {
     let { bbox, xs, ys, realV } = region;
     const [x0, y0, x1, y1] = bbox;
     const idx = spans
@@ -1616,6 +1633,7 @@ function detectFigures(g, spans, tables, width, height, charts, body = 10) {
     const running = sum(ins.filter((s) => s.width >= (box[2] - box[0]) * 0.6).map((s) => (s.text.match(/[^\P{L}]{3,}/gu) || []).length));
     const prose = (words > 40 && running > 25) || textArea > area(box) * 0.35 || (words >= 3 && banner(box, ins, body));
     const fullPage = area(box) > width * height * 0.85;
+    if (fullPage && isRaster && words >= 3) continue;
     const letters = sideLetters(box, remaining);
     if (prose && !fullPage) {
       if (!isRaster) {
@@ -2107,6 +2125,7 @@ function readGlyphs(page, viewport, ops, tex = false) {
             c: g === HYPHEN_MARK ? "-" : g, x0: Math.min(...xs), x1: Math.max(...xs),
             y0: Math.min(...ys), y1: Math.max(...ys), font: fi, space, newline, white,
             pt: st.size * Math.sqrt(Math.abs(trm[0] * trm[3] - trm[1] * trm[2])) / Math.max(st.size, 1e-6),
+            skew: skewed(trm),
           };
           if (ch.y1 - ch.y0 > 0.1) (Math.abs(trm[1]) > Math.abs(trm[0]) * 0.2 ? rotated : chars).push(ch);
           space = 0;
@@ -2165,6 +2184,8 @@ function visibleOnly(list, g) {
 }
 
 
+const skewed = (m) => Math.abs(m[1]) > Math.abs(m[0]) * 0.2 && Math.abs(m[0]) > Math.abs(m[1]) * 0.2;
+
 async function readChars(page, viewport, textContent) {
   const fonts = [];
   const fontIndex = new Map();
@@ -2206,7 +2227,7 @@ async function readChars(page, viewport, textContent) {
       const ys = [sy + vy * fh * desc, sy + vy * fh * asc, ey + vy * fh * desc, ey + vy * fh * asc];
       const ch = {
         c: c === HYPHEN_MARK ? "-" : c, x0: Math.min(...xs), x1: Math.max(...xs),
-        y0: Math.min(...ys), y1: Math.max(...ys), font: fi, space, newline,
+        y0: Math.min(...ys), y1: Math.max(...ys), font: fi, space, newline, skew: skewed(tx),
       };
       (isRotated ? rotated : chars).push(ch);
       space = 0;
@@ -2395,6 +2416,8 @@ async function analyzePage(pdf, number, opts) {
   chars = typesetMath(chars, g);
   const pageGaps = [];
   let spans = chars.length ? buildSpans(chars, fonts, pageGaps) : [];
+  let stamps;
+  [stamps, rotated] = stampedText(rotated, fonts, width, height);
   const rotSpans = groupRotated(rotated).map((grp) => new Span(grp, fonts, true));
   const sizes = new Map();
   for (const c of chars) { const k = Math.round(charSize(c) * 2) / 2; sizes.set(k, (sizes.get(k) || 0) + 1); }
@@ -2443,6 +2466,7 @@ async function analyzePage(pdf, number, opts) {
   lettersBeforeFigures(blocks);
   optionFigures(blocks);
   optionFormulas(blocks);
+  blocks.push(...stamps);
   if (!opts.formulas) blocks.forEach((b) => { if (b.type === "formula") b.type = "paragraph"; });
 
   const scanned = !chars.length && g.images.some((b) => area(b) > width * height * 0.5);
@@ -2542,6 +2566,25 @@ function optionFormulas(blocks) {
       changed = true;
     });
   }
+}
+
+// Text stamped over the finished page: the signature line up a side margin, the slanted
+// watermark. Kept as furniture, out of the lines it crosses (see layout._stamps).
+const STAMP_MARGIN = 0.12, STAMP_SPAN = 0.25;
+function stampedText(chars, fonts, width, height) {
+  const stamped = [];
+  const reach = (cs, a, b) => cs.reduce((v, c) => Math.max(v, c[b]), -Infinity) - cs.reduce((v, c) => Math.min(v, c[a]), Infinity);
+  for (const group of groupRotated(chars.filter((c) => c.skew)))
+    if (reach(group, "x0", "x1") > width * STAMP_SPAN && reach(group, "y0", "y1") > height * STAMP_SPAN) stamped.push(group);
+  const upright = chars.filter((c) => !c.skew);
+  for (const side of [upright.filter((c) => c.x1 <= width * STAMP_MARGIN), upright.filter((c) => c.x0 >= width * (1 - STAMP_MARGIN))])
+    if (side.length && reach(side, "y0", "y1") > height * STAMP_SPAN) stamped.push(side);
+  const taken = new Set(stamped.flat());
+  const blocks = stamped.map((group) => {
+    const s = new Span(group, fonts, true);
+    return newBlock("footer", [s.x0, s.y0, s.x1, s.y1], { text: s.text });
+  });
+  return [blocks, chars.filter((c) => !taken.has(c))];
 }
 
 function groupRotated(chars) {
@@ -2797,9 +2840,10 @@ function joinOptionTails(pages) {
       const t = (b.text || "").trim();
       if (prev && prev.type === "list_item" && b.type === "paragraph" && /^\p{Ll}/u.test(t) &&
           !/[.!?:;]$/.test((prev.text || "").trimEnd()) &&
-          (!prev.bbox || !b.bbox || b.bbox[1] < prev.bbox[1] || p !== prevPage)) {
+          (!prev.bbox || !b.bbox || b.bbox[1] < prev.bbox[1] || p !== prevPage) && p.number - prevPage.number <= 1) {
         const before = (prev.text || "").trimEnd();
         prev.text = before + " " + t;
+        if (p !== prevPage) prev.continues = [...(prev.continues || []), { page: p.number, bbox: b.bbox, text: t }];
         if (prev.runs || b.runs) prev.runs = [...(prev.runs || [plain(before)]), plain(" "), ...(b.runs || [plain(t)])];
         continue;
       }
