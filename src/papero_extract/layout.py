@@ -1188,6 +1188,10 @@ def _apply(m, x, y):
     return a * x + c * y + e, b * x + d * y + f
 
 
+# a dense table has a few thousand rules; site plans go from 20 thousand to 2.5 million
+MAX_RULES = 20_000
+
+
 @dataclass
 class Graphics:
     hrules: list[tuple[float, float, float]] = field(default_factory=list)
@@ -2180,13 +2184,21 @@ def ruled_regions(
         return i
 
     tol = 2.5
+    # sorted lookups: a drawing page has thousands of rules each way, and most pairs are far apart
+    by_x = sorted(range(len(V)), key=lambda j: V[j][0])
+    xs = [V[j][0] for j in by_x]
     for i, (hy, hx0, hx1) in enumerate(H):
-        for j, (vx, vy0, vy1) in enumerate(V):
-            if hx0 - tol <= vx <= hx1 + tol and vy0 - tol <= hy <= vy1 + tol:
+        for j in by_x[bisect.bisect_left(xs, hx0 - tol) : bisect.bisect_right(xs, hx1 + tol)]:
+            if V[j][1] - tol <= hy <= V[j][2] + tol:
                 parent[find(i)] = find(len(H) + j)
     gridded = {find(len(H) + j) for j in range(len(V))}
+    by_left = sorted(range(len(H)), key=lambda i: H[i][1])
+    lefts = [H[i][1] for i in by_left]
     for i in range(len(H)):
-        for j in range(i + 1, len(H)):
+        if find(i) in gridded or H[i][2] - H[i][1] <= 30:
+            continue
+        near = by_left[bisect.bisect_left(lefts, H[i][1] - 5) : bisect.bisect_right(lefts, H[i][1] + 5)]
+        for j in sorted(j for j in near if j > i):
             a, b = H[i], H[j]
             if find(i) in gridded or find(j) in gridded:
                 continue
@@ -2775,8 +2787,10 @@ def chart_regions(g: Graphics, width: float, height: float, spans=()) -> list[li
                 touches = (
                     r[0] <= near[2] and r[2] >= near[0] and r[1] <= near[3] and r[3] >= near[1]
                 )
-                side = _frame_side(r, box, rules)
-                if touches and (_inside(r, grow) or side) and not _inside(r, box):
+                # the twin search reads every rule: only for a rule the box touches and doesn't hold yet
+                if not touches or _inside(r, box):
+                    continue
+                if _inside(r, grow) or _frame_side(r, box, rules):
                     box[0], box[1] = min(box[0], r[0]), min(box[1], r[1])
                     box[2], box[3] = max(box[2], r[2]), max(box[3], r[3])
                     changed = True
@@ -3813,6 +3827,8 @@ def analyze_page(pdf: pdfium.PdfDocument, index: int, opts: LayoutOptions) -> Pa
         chars = _vector_arrows(chars)
         _accented_capitals(chars)
         g = read_graphics(page, crop, width, height)
+        if len(g.hrules) + len(g.vrules) > MAX_RULES:
+            g.hrules, g.vrules = [], []  # the hatching of a plan, not tables: minutes to look through
         if any(f.white for f in fonts):
             chars, rotated = _visible(page, chars + rotated, fonts, g, width, height, rotated)
         page_gaps: list = []

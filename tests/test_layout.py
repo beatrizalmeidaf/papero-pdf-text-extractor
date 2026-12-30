@@ -307,3 +307,33 @@ def test_tex_font_codes_without_tounicode():
     assert tex_char(ord("h"), "oms") == "⟨" and tex_char(ord("6"), "oms") == NOT
     assert tex_char(ord("{"), "oms") is None
     assert tex_char(0x58, "omx") == "∑"
+
+
+def test_a_plan_with_thousands_of_rules_is_a_drawing_and_not_a_table(tmp_path, monkeypatch):
+    from papero_extract import layout
+
+    fpdf = pytest.importorskip("fpdf")
+    pdf = fpdf.FPDF()
+    pdf.add_page()
+    pdf.set_font("Helvetica", size=11)
+    for i in range(6):
+        pdf.line(20, 40 + 10 * i, 150, 40 + 10 * i)
+    for x in (20, 80, 150):
+        pdf.line(x, 40, x, 90)
+    for i in range(5):
+        pdf.text(25, 47 + 10 * i, f"linha {i}")
+        pdf.text(90, 47 + 10 * i, f"valor {i}")
+    f = tmp_path / "plan.pdf"
+    pdf.output(str(f))
+    seen, real = [], layout.ruled_regions
+    monkeypatch.setattr(
+        layout,
+        "ruled_regions",
+        lambda g, *a: seen.append(len(g.hrules) + len(g.vrules)) or real(g, *a),
+    )
+    extract(f, tika=False)
+    assert seen[0] >= 9
+    monkeypatch.setattr(layout, "MAX_RULES", 5)
+    seen.clear()
+    doc = extract(f, tika=False)
+    assert not any(seen) and "valor 4" in doc.text
