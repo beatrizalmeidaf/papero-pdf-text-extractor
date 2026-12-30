@@ -2909,13 +2909,13 @@ def _runs_on(s: Span, spans: list[Span], taken: list[Span]) -> bool:
     if s.height > s.width:
         return False
     for t in spans:
-        if t is s or t in taken:
-            continue
         if (
             0 <= s.y0 - t.y1 < s.height * 0.8
             and abs(t.x0 - s.x0) < 3
             and t.width > s.width
             and len(t.text.split()) >= 6
+            and t is not s
+            and t not in taken  # last: it compares whole spans, and a plan has thousands
         ):
             return True
     return False
@@ -3044,9 +3044,9 @@ def detect_figures(
             for _ in range(3):
                 for s in remaining:
                     if (
-                        s not in inside
-                        and s.x0 >= left
+                        s.x0 >= left
                         and _label_of(s, box, body)
+                        and s not in inside
                         and not _nearer_other(s, box, raw, boxes)
                         and not _runs_on(s, remaining, inside)
                         and not _row_goes_on(s, box, remaining)
