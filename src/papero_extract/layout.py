@@ -2197,7 +2197,8 @@ def ruled_regions(
     for i in range(len(H)):
         if find(i) in gridded or H[i][2] - H[i][1] <= 30:
             continue
-        near = by_left[bisect.bisect_left(lefts, H[i][1] - 5) : bisect.bisect_right(lefts, H[i][1] + 5)]
+        left = H[i][1]
+        near = by_left[bisect.bisect_left(lefts, left - 5) : bisect.bisect_right(lefts, left + 5)]
         for j in sorted(j for j in near if j > i):
             a, b = H[i], H[j]
             if find(i) in gridded or find(j) in gridded:
@@ -2787,7 +2788,7 @@ def chart_regions(g: Graphics, width: float, height: float, spans=()) -> list[li
                 touches = (
                     r[0] <= near[2] and r[2] >= near[0] and r[1] <= near[3] and r[3] >= near[1]
                 )
-                # the twin search reads every rule: only for a rule the box touches and doesn't hold yet
+                # the twin search reads every rule: only for rules the box touches and lacks
                 if not touches or _inside(r, box):
                     continue
                 if _inside(r, grow) or _frame_side(r, box, rules):
@@ -3828,7 +3829,7 @@ def analyze_page(pdf: pdfium.PdfDocument, index: int, opts: LayoutOptions) -> Pa
         _accented_capitals(chars)
         g = read_graphics(page, crop, width, height)
         if len(g.hrules) + len(g.vrules) > MAX_RULES:
-            g.hrules, g.vrules = [], []  # the hatching of a plan, not tables: minutes to look through
+            g.hrules, g.vrules = [], []  # the hatching of a plan, not tables: minutes to read
         if any(f.white for f in fonts):
             chars, rotated = _visible(page, chars + rotated, fonts, g, width, height, rotated)
         page_gaps: list = []
